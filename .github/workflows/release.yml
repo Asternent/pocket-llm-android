@@ -112,15 +112,23 @@ jobs:
           body: |
             ## PocketLLM ${{ env.TAG_NAME }}
 
-            Minimal terminal-styled (**Ink & Phosphor**) multi-provider LLM chat client for **Android** and **Windows (Rust)**.
+            Minimal engineer-terminal-styled (**Ink & Phosphor**) multi-provider LLM chat client for **Android** and **Windows (Rust)**.
 
             ### Downloads
-            - **Android (8.0+)**: `PocketLLM-${{ env.TAG_NAME }}-android.apk`
-            - **Windows (x64 standalone)**: `PocketLLM-${{ env.TAG_NAME }}-windows-x64.exe`
+            - **Android (8.0+)**: `PocketLLM-${{ env.TAG_NAME }}-android.apk` (+ `.sha256`)
+            - **Windows (x64 standalone)**: `PocketLLM-${{ env.TAG_NAME }}-windows-x64.exe` (+ `.sha256`)
 
             ### Highlights
-            - Native **Windows** client written in Rust (`egui`/`eframe` + `reqwest`/`rustls`, single standalone `.exe`, keyboard shortcuts `Ctrl+N/K/T/,/B`, `Enter`/`Shift+Enter`).
-            - Multi-provider profiles with **OpenAI-compatible**, **Anthropic**, and **Gemini native** protocols.
-            - 5-level adjustable **thinking depth** (`Auto / Off / Low / Medium / High`) with HTTP 400 fallback.
-            - Real-time streaming speed (`tok/s`), TTFT, prompt/output/cache/reasoning token breakdown, and session stats (`~/stats`).
+            - **Windows Native Client (Rust)**: Standalone single-file `.exe` built with `egui`/`eframe` + `reqwest`/`rustls`, embedded JetBrains Mono + Windows CJK fallback, and full keyboard shortcuts (`Enter`/`Shift+Enter`, `Ctrl+N/K/T/,/B`, `Esc`).
+            - **Multi-Language Support (Live Switching)**: Built-in **System / English / 繁體中文 / 简体中文** across both Android and Windows with OS locale auto-detection and instant switching in `~/config` (no restart required).
+            - **Multi-Provider & Three Native Protocols**: Independent profiles for **OpenAI-compatible**, **Anthropic** (`/v1/messages`), and **Google Gemini** (`streamGenerateContent?alt=sse`), plus local **Ollama**.
+            - **Adjustable Thinking Depth**: 5 levels (`Auto / Off / Low / Medium / High`) with automatic HTTP 400 fallback for non-reasoning models.
+            - **Speed & Token Telemetry**: Real-time `tok/s`, TTFT, prompt/output/cache/reasoning token breakdown, and cumulative session stats (`~/stats`).
+
+            ---
+
+            ### 更新重點（繁體中文）
+            - **新增 Windows 原生版本（Rust）**：單一獨立 `.exe`（無須安裝執行環境），完整支援鍵盤快捷鍵（`Enter`/`Shift+Enter`、`Ctrl+N/K/T/,/B`、`Esc`）。
+            - **雙端多語言即時切換**：內建 **跟隨系統 / English / 繁體中文 / 简体中文**，自動偵測系統語系並可在 `~/config` 免重啟即時切換（涵蓋介面、引導提示與 API 錯誤訊息）。
+            - **多供應商、五段思考深度與效能統計**：完整支援 OpenAI 相容／Anthropic／Gemini 原生協議、即時 `tok/s` 與 Token 明細（`~/stats`）。
           files: release-assets/*
