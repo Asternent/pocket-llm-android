@@ -21,7 +21,7 @@ pub fn normalize_base_url(raw: &str) -> String {
 pub fn openai_chat_url(raw_base: &str) -> Result<String, String> {
     let base = normalize_base_url(raw_base);
     if base.is_empty() {
-        return Err("請先在設定中填寫 API Base URL。".to_string());
+        return Err("API Base URL is required.".to_string());
     }
     if base.to_lowercase().ends_with("/chat/completions") {
         return Ok(base);
@@ -36,7 +36,7 @@ pub fn openai_chat_url(raw_base: &str) -> Result<String, String> {
 pub fn openai_models_url(raw_base: &str) -> Result<String, String> {
     let base = normalize_base_url(raw_base);
     if base.is_empty() {
-        return Err("請先在設定中填寫 API Base URL。".to_string());
+        return Err("API Base URL is required.".to_string());
     }
     let lower = base.to_lowercase();
     if lower.ends_with("/models") {
@@ -56,7 +56,7 @@ pub fn openai_models_url(raw_base: &str) -> Result<String, String> {
 pub fn anthropic_messages_url(raw_base: &str) -> Result<String, String> {
     let base = normalize_base_url(raw_base);
     if base.is_empty() {
-        return Err("請先在設定中填寫 Anthropic Base URL。".to_string());
+        return Err("Anthropic Base URL is required.".to_string());
     }
     if base.to_lowercase().ends_with("/messages") {
         return Ok(base);
@@ -71,7 +71,7 @@ pub fn anthropic_messages_url(raw_base: &str) -> Result<String, String> {
 pub fn anthropic_models_url(raw_base: &str) -> Result<String, String> {
     let base = normalize_base_url(raw_base);
     if base.is_empty() {
-        return Err("請先在設定中填寫 Anthropic Base URL。".to_string());
+        return Err("Anthropic Base URL is required.".to_string());
     }
     let lower = base.to_lowercase();
     if lower.ends_with("/models") {
@@ -89,7 +89,7 @@ pub fn gemini_generate_url(raw_base: &str, model: &str, stream: bool) -> Result<
     let base = gemini_api_base(raw_base)?;
     let clean_model = model.trim().trim_start_matches("models/");
     if clean_model.is_empty() {
-        return Err("請先指定 Gemini 模型名稱（例如 gemini-2.5-flash）。".to_string());
+        return Err("Gemini model name is required.".to_string());
     }
     if stream {
         Ok(format!("{base}/models/{clean_model}:streamGenerateContent?alt=sse"))
@@ -125,7 +125,7 @@ pub fn preview_endpoint(protocol: ApiProtocol, raw_base: &str, model: &str) -> S
 fn gemini_api_base(raw_base: &str) -> Result<String, String> {
     let base = normalize_base_url(raw_base);
     if base.is_empty() {
-        return Err("請先在設定中填寫 Gemini Base URL。".to_string());
+        return Err("Gemini Base URL is required.".to_string());
     }
     let trimmed = base.strip_suffix("/openai").unwrap_or(&base);
     if extract_path(trimmed).is_empty() {

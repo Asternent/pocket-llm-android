@@ -12,6 +12,8 @@ import com.pocketllm.chat.data.model.TokenEstimator
 import com.pocketllm.chat.data.remote.LlmClient
 import com.pocketllm.chat.data.remote.StreamDelta
 import com.pocketllm.chat.data.remote.TokenUsage
+import com.pocketllm.chat.i18n.AppStrings
+import com.pocketllm.chat.i18n.Strings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -92,6 +94,8 @@ class ChatController(
 
     private var streamJob: Job? = null
 
+    private fun strings(): AppStrings = Strings.resolve(_uiState.value.settings.language)
+
     init {
         scope.launch {
             settingsStore.settings.collect { latestSettings ->
@@ -113,7 +117,7 @@ class ChatController(
                         activeConversationId = loaded.first().id
                     )
                 } else if (state.conversations.isEmpty()) {
-                    val initial = Conversation()
+                    val initial = Conversation(title = strings().newChat)
                     state.copy(
                         conversations = listOf(initial),
                         activeConversationId = initial.id
@@ -245,7 +249,7 @@ class ChatController(
             return
         }
 
-        val fresh = Conversation()
+        val fresh = Conversation(title = strings().newChat)
         val updatedList = listOf(fresh) + state.conversations
         _uiState.update {
             it.copy(
@@ -278,7 +282,7 @@ class ChatController(
             streamJob?.cancel()
         }
         val remaining = state.conversations.filterNot { it.id == conversationId }
-        val finalConversations = if (remaining.isEmpty()) listOf(Conversation()) else remaining
+        val finalConversations = if (remaining.isEmpty()) listOf(Conversation(title = strings().newChat)) else remaining
         val nextActive = if (state.activeConversationId == conversationId) {
             finalConversations.first().id
         } else {
@@ -300,8 +304,9 @@ class ChatController(
         val state = _uiState.value
         val active = state.activeConversation ?: return
         streamJob?.cancel()
+        val s = strings()
         val cleared = active.copy(
-            title = "新對話",
+            title = s.newChat,
             messages = emptyList(),
             updatedAt = System.currentTimeMillis()
         )
@@ -312,18 +317,19 @@ class ChatController(
                 isStreaming = false,
                 streamingMessageId = null,
                 liveStats = null,
-                snackbarMessage = "已清空目前對話"
+                snackbarMessage = s.noticeClearedChat
             )
         }
         persistConversations(updatedList)
     }
 
     fun saveSettings(updated: LlmSettings) {
+        val s = Strings.resolve(updated.language)
         val runtimeModels = _uiState.value.modelsByProvider
         val cleanedProviders = updated.providers.map { p ->
             val mergedModels = runtimeModels[p.id]?.takeIf { it.isNotEmpty() } ?: p.cachedModels
             p.copy(
-                name = p.name.trim().ifBlank { "自訂供應商" },
+                name = p.name.trim().ifBlank { s.customProviderDefault },
                 baseUrl = p.baseUrl.trim(),
                 apiKey = p.apiKey.trim(),
                 model = p.model.trim(),
@@ -340,7 +346,7 @@ class ChatController(
             it.copy(
                 settings = cleaned,
                 connectionStatus = null,
-                snackbarMessage = "設定已儲存（${cleaned.activeProvider.name}）"
+                snackbarMessage = s.savedSettingsNotice(cleaned.activeProvider.name)
             )
         }
     }
@@ -349,12 +355,13 @@ class ChatController(
         val current = _uiState.value.settings
         val target = current.providers.firstOrNull { it.id == providerId } ?: return
         if (current.activeProviderId == target.id) return
+        val s = Strings.resolve(current.language)
         val updated = current.withActiveProvider(target.id)
         settingsStore.save(updated)
         _uiState.update {
             it.copy(
                 settings = updated,
-                snackbarMessage = "已切換：${target.name} / ${target.model.ifBlank { "未設定模型" }}"
+                snackbarMessage = s.switchedNotice(target.name, target.model.ifBlank { s.unsetModel })
             )
         }
     }
@@ -363,6 +370,7 @@ class ChatController(
         val trimmed = modelName.trim()
         val current = _uiState.value.settings
         val target = current.providers.firstOrNull { it.id == providerId } ?: return
+        val s = Strings.resolve(current.language)
         val updatedProvider = if (trimmed.isNotEmpty()) target.copy(model = trimmed) else target
         val updated = current
             .withUpdatedProvider(updatedProvider)
@@ -371,7 +379,7 @@ class ChatController(
         _uiState.update {
             it.copy(
                 settings = updated,
-                snackbarMessage = "已切換：${updatedProvider.name} / ${updatedProvider.model}"
+                snackbarMessage = s.switchedNotice(updatedProvider.name, updatedProvider.model)
             )
         }
     }
@@ -379,12 +387,13 @@ class ChatController(
     fun updateThinkingEffort(effort: ThinkingEffort) {
         val current = _uiState.value.settings
         if (current.thinkingEffort == effort) return
+        val s = Strings.resolve(current.language)
         val updated = current.copy(thinkingEffort = effort)
         settingsStore.save(updated)
         _uiState.update {
             it.copy(
                 settings = updated,
-                snackbarMessage = "思考深度：${effort.label}"
+                snackbarMessage = s.thinkingNotice(effort)
             )
         }
     }
@@ -392,6 +401,7 @@ class ChatController(
     fun testConnection(draftSettings: LlmSettings) {
         if (_uiState.value.isTestingConnection) return
         val targetProviderId = draftSettings.activeProvider.id
+        val s = Strings.resolve(draftSettings.language)
         scope.launch {
             _uiState.update {
                 it.copy(isTestingConnection = true, connectionStatus = null)
@@ -414,7 +424,7 @@ class ChatController(
                     onFailure = { err ->
                         state.copy(
                             isTestingConnection = false,
-                            connectionStatus = ConnectionTestStatus.Error(err.message ?: "連線測試失敗")
+                            connectionStatus = ConnectionTestStatus.Error(err.message ?: s.errTestFailed)
                         )
                     }
                 )
@@ -428,6 +438,7 @@ class ChatController(
     fun fetchModels(draftSettings: LlmSettings) {
         if (_uiState.value.isFetchingModels) return
         val targetProviderId = draftSettings.activeProvider.id
+        val s = Strings.resolve(draftSettings.language)
         scope.launch {
             _uiState.update { it.copy(isFetchingModels = true) }
             val result = llmClient.fetchModels(draftSettings)
@@ -443,16 +454,16 @@ class ChatController(
                             isFetchingModels = false,
                             modelsByProvider = nextMap,
                             connectionStatus = if (list.isEmpty()) {
-                                ConnectionTestStatus.Error("伺服器未回傳可用模型")
+                                ConnectionTestStatus.Error(s.errNoModelsReturned)
                             } else {
-                                ConnectionTestStatus.Success("已載入 ${list.size} 個可用模型")
+                                ConnectionTestStatus.Success(s.loadedModels(list.size))
                             }
                         )
                     },
                     onFailure = { err ->
                         state.copy(
                             isFetchingModels = false,
-                            connectionStatus = ConnectionTestStatus.Error(err.message ?: "載入模型失敗")
+                            connectionStatus = ConnectionTestStatus.Error(err.message ?: s.errFetchModelsFailed)
                         )
                     }
                 )
@@ -631,11 +642,12 @@ class ChatController(
                     }
                 }
 
+                val s = Strings.resolve(settings.language)
                 if (contentBuffer.isEmpty() && reasoningBuffer.isEmpty()) {
                     updateAssistantMessage(
                         conversationId = conversationId,
                         messageId = assistantMessageId,
-                        content = "模型未回傳任何文字內容。",
+                        content = s.errEmptyResponse,
                         reasoning = "",
                         isError = true
                     )
@@ -663,9 +675,10 @@ class ChatController(
                     )
                 }
             } catch (e: Exception) {
-                val errorText = e.message?.takeIf { it.isNotBlank() } ?: "請求失敗，請稍後再試。"
+                val s = Strings.resolve(settings.language)
+                val errorText = e.message?.takeIf { it.isNotBlank() } ?: s.errRequestFailed
                 val combined = if (contentBuffer.isNotEmpty()) {
-                    "${contentBuffer}\n\n[中斷：$errorText]"
+                    "${contentBuffer}\n\n[${s.errInterruptedPrefix}：$errorText]"
                 } else {
                     errorText
                 }

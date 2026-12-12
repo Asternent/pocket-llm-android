@@ -65,7 +65,10 @@ class MainActivity : ComponentActivity() {
                 enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
             }
 
-            PocketLlmTheme(themeMode = uiState.settings.themeMode) {
+            PocketLlmTheme(
+                themeMode = uiState.settings.themeMode,
+                language = uiState.settings.language
+            ) {
                 BackHandler(enabled = route == AppRoute.SETTINGS) {
                     route = AppRoute.CHAT
                 }

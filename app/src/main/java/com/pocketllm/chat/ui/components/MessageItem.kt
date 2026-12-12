@@ -87,13 +87,14 @@ private fun UserLine(
     modifier: Modifier = Modifier
 ) {
     val c = Term.colors
+    val s = Term.strings
     Row(
         modifier = modifier
             .fillMaxWidth()
             .combinedClickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-                onLongClickLabel = "複製訊息",
+                onLongClickLabel = s.copyMessage,
                 onLongClick = onCopy,
                 onClick = {}
             )
@@ -125,6 +126,7 @@ private fun AssistantBlock(
     modifier: Modifier = Modifier
 ) {
     val c = Term.colors
+    val s = Term.strings
     val gutterColor = when {
         message.isError -> c.danger
         isStreaming -> c.accent
@@ -179,7 +181,7 @@ private fun AssistantBlock(
                     BlinkingCursor()
                     Spacer(Modifier.width(10.dp))
                     Text(
-                        text = if (message.reasoning.isNotBlank()) "思考中" else "等待回應",
+                        text = if (message.reasoning.isNotBlank()) s.thinkingInProgress else s.waitingResponse,
                         style = TermType.small,
                         color = c.dim
                     )
@@ -233,11 +235,11 @@ private fun AssistantBlock(
                     .offset(x = (-6).dp)
             ) {
                 if (message.content.isNotBlank() && !message.isError) {
-                    TermTextAction(label = "複製", onClick = { onCopyText(message.content) })
+                    TermTextAction(label = s.copy, onClick = { onCopyText(message.content) })
                 }
                 if (canRegenerate) {
                     TermTextAction(
-                        label = if (message.isError) "重試" else "重新生成",
+                        label = if (message.isError) s.retry else s.regenerate,
                         onClick = onRegenerate,
                         color = if (message.isError) c.accent else c.dim
                     )
@@ -279,6 +281,7 @@ private fun MessageMetricsLine(
     metrics: MessageMetrics
 ) {
     val c = Term.colors
+    val s = Term.strings
     var expanded by rememberSaveable("metrics_$messageId") { mutableStateOf(false) }
     val estPrefix = if (metrics.isEstimated) "~" else ""
 
@@ -287,7 +290,7 @@ private fun MessageMetricsLine(
             modifier = Modifier
                 .offset(x = (-2).dp)
                 .clip(RoundedCornerShape(2.dp))
-                .clickable(onClickLabel = if (expanded) "收合效能詳情" else "展開效能詳情") {
+                .clickable(onClickLabel = s.sessionStats) {
                     expanded = !expanded
                 }
                 .heightIn(min = 26.dp)
@@ -314,7 +317,7 @@ private fun MessageMetricsLine(
                     }
                     withStyle(SpanStyle(color = c.faint)) {
                         val timing = metrics.ttftMs?.let {
-                            "首字 ${MetricsFormatter.formatDuration(it)}"
+                            "${s.ttftLabel} ${MetricsFormatter.formatDuration(it)}"
                         } ?: MetricsFormatter.formatDuration(metrics.durationMs)
                         append(timing)
                     }
@@ -350,13 +353,13 @@ private fun MessageMetricsLine(
                 }
 
                 metrics.tokensPerSecond?.let { spd ->
-                    val note = if (metrics.isEstimated) "（估算）" else ""
+                    val note = if (metrics.isEstimated) s.estimatedNote else ""
                     MetricDetailRow("speed", MetricsFormatter.formatSpeed(spd, metrics.isEstimated) + note)
                 }
 
                 val latencyParts = buildList {
-                    metrics.ttftMs?.let { add("首字 ${MetricsFormatter.formatDuration(it)}") }
-                    add("總計 ${MetricsFormatter.formatDuration(metrics.durationMs)}")
+                    metrics.ttftMs?.let { add("${s.ttftLabel} ${MetricsFormatter.formatDuration(it)}") }
+                    add("${s.totalLabel} ${MetricsFormatter.formatDuration(metrics.durationMs)}")
                 }
                 MetricDetailRow("latency", latencyParts.joinToString("   "))
 
@@ -370,7 +373,7 @@ private fun MessageMetricsLine(
                 }
 
                 val extraParts = buildList {
-                    metrics.thinkingEffort?.let { add("思考 ${it.label}") }
+                    metrics.thinkingEffort?.let { add("${s.thinkingPrefix} ${s.thinkingLabel(it)}") }
                     metrics.cachedTokens?.takeIf { it > 0 }?.let { add("cache $it hit") }
                     metrics.reasoningTokens?.takeIf { it > 0 }?.let { add("think $estPrefix$it tok") }
                 }
@@ -379,7 +382,7 @@ private fun MessageMetricsLine(
                 }
 
                 metrics.finishReason?.takeIf { it.isNotBlank() }?.let { reason ->
-                    MetricDetailRow("finish", MetricsFormatter.formatFinishReason(reason))
+                    MetricDetailRow("finish", s.finishReason(reason))
                 }
             }
         }
@@ -413,6 +416,7 @@ private fun ReasoningSection(
     isThinking: Boolean
 ) {
     val c = Term.colors
+    val s = Term.strings
     var expanded by rememberSaveable(messageId) { mutableStateOf(false) }
 
     Column {
@@ -420,7 +424,7 @@ private fun ReasoningSection(
             modifier = Modifier
                 .offset(x = (-2).dp)
                 .clip(RoundedCornerShape(2.dp))
-                .clickable(onClickLabel = if (expanded) "收合思考過程" else "展開思考過程") {
+                .clickable(onClickLabel = s.thinkingProcess) {
                     expanded = !expanded
                 }
                 .heightIn(min = 32.dp)
@@ -434,12 +438,12 @@ private fun ReasoningSection(
                 modifier = Modifier.width(16.dp)
             )
             Text(
-                text = if (isThinking) "思考中" else "思考過程",
+                text = if (isThinking) s.thinkingInProgress else s.thinkingProcess,
                 style = TermType.small,
                 color = c.dim
             )
             Text(
-                text = "  ${reasoning.length} 字",
+                text = "  ${s.charsCount(reasoning.length)}",
                 style = TermType.tiny,
                 color = c.faint
             )

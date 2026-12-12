@@ -22,7 +22,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pocketllm.chat.R
+import com.pocketllm.chat.data.model.AppLanguage
 import com.pocketllm.chat.data.model.ThemeMode
+import com.pocketllm.chat.i18n.AppStrings
+import com.pocketllm.chat.i18n.Strings
 
 /**
  * Terminal palette.
@@ -82,12 +85,18 @@ val LightTerm = TermColors(
 )
 
 val LocalTermColors = staticCompositionLocalOf { DarkTerm }
+val LocalStrings = staticCompositionLocalOf { Strings.En }
 
 object Term {
     val colors: TermColors
         @Composable
         @ReadOnlyComposable
         get() = LocalTermColors.current
+
+    val strings: AppStrings
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalStrings.current
 }
 
 val MonoFamily = FontFamily(
@@ -208,6 +217,7 @@ private fun TermColors.toLightScheme() = lightColorScheme(
 @Composable
 fun PocketLlmTheme(
     themeMode: ThemeMode = ThemeMode.SYSTEM,
+    language: AppLanguage = AppLanguage.SYSTEM,
     content: @Composable () -> Unit
 ) {
     val dark = when (themeMode) {
@@ -221,9 +231,11 @@ fun PocketLlmTheme(
         handleColor = term.accent,
         backgroundColor = term.accent.copy(alpha = 0.32f)
     )
+    val resolvedStrings = Strings.resolve(language)
 
     CompositionLocalProvider(
         LocalTermColors provides term,
+        LocalStrings provides resolvedStrings,
         LocalTextSelectionColors provides selection
     ) {
         MaterialTheme(

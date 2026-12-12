@@ -127,6 +127,7 @@ fun ChatScreen(
     onConsumeSnackbar: () -> Unit
 ) {
     val c = Term.colors
+    val s = Term.strings
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val snackbarHostState = remember { SnackbarHostState() }
     val listState = rememberLazyListState()
@@ -175,7 +176,7 @@ fun ChatScreen(
 
     val copyText: (String) -> Unit = { text ->
         clipboard.setText(AnnotatedString(text))
-        onShowNotice("已複製到剪貼簿")
+        onShowNotice(s.copiedToClipboard)
     }
 
     ModalNavigationDrawer(
@@ -207,7 +208,7 @@ fun ChatScreen(
                 .imePadding()
         ) {
             ChatTopBar(
-                title = activeConversation?.title ?: "新對話",
+                title = activeConversation?.let { s.displayTitle(it.title, it.messages.isEmpty()) } ?: s.newChat,
                 hasMessages = messages.isNotEmpty(),
                 hasStats = conversationStats != null,
                 onMenu = { scope.launch { drawerState.open() } },
@@ -275,7 +276,7 @@ fun ChatScreen(
                                 .clip(shape)
                                 .background(c.bar)
                                 .border(1.dp, c.line, shape)
-                                .clickable(onClickLabel = "捲動至最新訊息", role = Role.Button) {
+                                .clickable(onClickLabel = s.scrollToLatest, role = Role.Button) {
                                     scope.launch {
                                         if (messages.isNotEmpty()) {
                                             listState.animateScrollToItem(messages.lastIndex)
@@ -286,7 +287,7 @@ fun ChatScreen(
                         ) {
                             Icon(
                                 imageVector = AppIcons.ArrowDown,
-                                contentDescription = "捲動至最新訊息",
+                                contentDescription = s.scrollToLatest,
                                 tint = c.text,
                                 modifier = Modifier.size(18.dp)
                             )
@@ -344,9 +345,9 @@ fun ChatScreen(
 
     if (showClearDialog) {
         ConfirmDialog(
-            title = "清空目前對話？",
-            body = "這個對話裡的所有訊息都會被移除，無法復原。",
-            confirmLabel = "清空",
+            title = s.clearDialogTitle,
+            body = s.clearDialogBody,
+            confirmLabel = s.clear,
             onConfirm = {
                 showClearDialog = false
                 onClearConversation()
@@ -357,9 +358,9 @@ fun ChatScreen(
 
     pendingDelete?.let { conv ->
         ConfirmDialog(
-            title = "刪除對話？",
-            body = "「${conv.title}」會從紀錄中移除，無法復原。",
-            confirmLabel = "刪除",
+            title = s.deleteDialogTitle,
+            body = s.deleteDialogBody(s.displayTitle(conv.title, conv.messages.isEmpty())),
+            confirmLabel = s.delete,
             onConfirm = {
                 pendingDelete = null
                 onDeleteConversation(conv.id)
@@ -389,7 +390,7 @@ fun ChatScreen(
 
     if (showStatsSheet && conversationStats != null) {
         SessionStatsSheet(
-            title = activeConversation?.title ?: "目前對話",
+            title = activeConversation?.let { s.displayTitle(it.title, it.messages.isEmpty()) } ?: s.newChat,
             stats = conversationStats,
             onDismiss = { showStatsSheet = false }
         )
@@ -420,6 +421,7 @@ private fun ChatTopBar(
     onClear: () -> Unit
 ) {
     val c = Term.colors
+    val s = Term.strings
     var showMenu by remember { mutableStateOf(false) }
 
     Column(
@@ -435,7 +437,7 @@ private fun ChatTopBar(
                 .padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            BarIcon(AppIcons.Menu, "開啟對話列表", onMenu)
+            BarIcon(AppIcons.Menu, s.openDrawer, onMenu)
             Text(
                 text = buildAnnotatedString {
                     withStyle(SpanStyle(color = c.faint)) { append("~/") }
@@ -449,11 +451,11 @@ private fun ChatTopBar(
                     .weight(1f)
                     .padding(horizontal = 4.dp)
             )
-            BarIcon(AppIcons.Plus, "新對話", onNewChat)
-            BarIcon(AppIcons.Tune, "設定", onSettings)
+            BarIcon(AppIcons.Plus, s.newChat, onNewChat)
+            BarIcon(AppIcons.Tune, s.settings, onSettings)
             if (hasMessages) {
                 Box {
-                    BarIcon(AppIcons.More, "更多選項") { showMenu = true }
+                    BarIcon(AppIcons.More, s.moreOptions) { showMenu = true }
                     DropdownMenu(
                         expanded = showMenu,
                         onDismissRequest = { showMenu = false }
@@ -461,7 +463,7 @@ private fun ChatTopBar(
                         if (hasStats) {
                             DropdownMenuItem(
                                 text = {
-                                    Text(text = "工作階段統計", style = TermType.small, color = c.text)
+                                    Text(text = s.sessionStats, style = TermType.small, color = c.text)
                                 },
                                 onClick = {
                                     showMenu = false
@@ -471,7 +473,7 @@ private fun ChatTopBar(
                         }
                         DropdownMenuItem(
                             text = {
-                                Text(text = "清空目前對話", style = TermType.small, color = c.danger)
+                                Text(text = s.clearConversation, style = TermType.small, color = c.danger)
                             },
                             onClick = {
                                 showMenu = false
@@ -514,10 +516,11 @@ private fun StatusLine(
     onStatsClick: () -> Unit
 ) {
     val c = Term.colors
+    val s = Term.strings
     val (label, blockBg, blockFg) = when (mode) {
-        SessionMode.STREAMING -> Triple("生成中", c.accent, c.onAccent)
-        SessionMode.ERROR -> Triple("錯誤", c.danger, c.bg)
-        SessionMode.IDLE -> Triple("就緒", c.raised, c.text)
+        SessionMode.STREAMING -> Triple(s.modeStreaming, c.accent, c.onAccent)
+        SessionMode.ERROR -> Triple(s.modeError, c.danger, c.bg)
+        SessionMode.IDLE -> Triple(s.modeIdle, c.raised, c.text)
     }
 
     Column(Modifier.fillMaxWidth()) {
@@ -547,7 +550,7 @@ private fun StatusLine(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
-                    .clickable(onClickLabel = "切換供應商與模型", role = Role.Button, onClick = onModelClick)
+                    .clickable(onClickLabel = s.switchProviderAndModel, role = Role.Button, onClick = onModelClick)
                     .padding(horizontal = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -558,7 +561,7 @@ private fun StatusLine(
                         withStyle(
                             SpanStyle(color = if (provider.model.isBlank()) c.danger else c.text)
                         ) {
-                            append(provider.model.ifBlank { "未設定模型" })
+                            append(provider.model.ifBlank { s.unsetModel })
                         }
                         withStyle(SpanStyle(color = c.dim)) { append(" ▾") }
                     },
@@ -575,12 +578,12 @@ private fun StatusLine(
                 Row(
                     modifier = Modifier
                         .fillMaxHeight()
-                        .clickable(onClickLabel = "調整思考深度", role = Role.Button, onClick = onThinkingClick)
+                        .clickable(onClickLabel = s.thinkingDepthLabel, role = Role.Button, onClick = onThinkingClick)
                         .padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "思考:${thinkingEffort.shortLabel}",
+                        text = "${s.thinkingPrefix}:${s.thinkingShortLabel(thinkingEffort)}",
                         style = if (activeThinking) {
                             TermType.tiny.copy(fontWeight = FontWeight.Medium)
                         } else {
@@ -607,7 +610,7 @@ private fun StatusLine(
                             )
                         } else {
                             Text(
-                                text = "等待首字",
+                                text = s.waitingFirstToken,
                                 style = TermType.tiny,
                                 color = c.dim
                             )
@@ -625,7 +628,7 @@ private fun StatusLine(
                     Row(
                         modifier = Modifier
                             .fillMaxHeight()
-                            .clickable(onClickLabel = "查看工作階段統計", role = Role.Button, onClick = onStatsClick)
+                            .clickable(onClickLabel = s.sessionStats, role = Role.Button, onClick = onStatsClick)
                             .padding(start = 6.dp, end = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -661,6 +664,7 @@ private fun Composer(
     modifier: Modifier = Modifier
 ) {
     val c = Term.colors
+    val s = Term.strings
     val canSend = value.isNotBlank() && !isStreaming
     val shape = RoundedCornerShape(3.dp)
 
@@ -686,7 +690,7 @@ private fun Composer(
             Box(modifier = Modifier.weight(1f)) {
                 if (value.isEmpty()) {
                     Text(
-                        text = if (isStreaming) "等待回應完成…" else "輸入訊息",
+                        text = if (isStreaming) s.inputStreamingPlaceholder else s.inputPlaceholder,
                         style = TermType.body,
                         color = c.dim
                     )
@@ -711,12 +715,12 @@ private fun Composer(
                     .size(40.dp)
                     .clip(shape)
                     .border(1.dp, c.danger, shape)
-                    .clickable(onClickLabel = "停止生成", role = Role.Button, onClick = onStop),
+                    .clickable(onClickLabel = s.stopGenerating, role = Role.Button, onClick = onStop),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = AppIcons.Stop,
-                    contentDescription = "停止生成",
+                    contentDescription = s.stopGenerating,
                     tint = c.danger,
                     modifier = Modifier.size(16.dp)
                 )
@@ -730,7 +734,7 @@ private fun Composer(
                     .background(if (canSend) c.accent else c.raised)
                     .clickable(
                         enabled = canSend,
-                        onClickLabel = "傳送訊息",
+                        onClickLabel = s.sendMessage,
                         role = Role.Button,
                         onClick = onSend
                     ),
@@ -738,7 +742,7 @@ private fun Composer(
             ) {
                 Icon(
                     imageVector = AppIcons.Return,
-                    contentDescription = "傳送訊息",
+                    contentDescription = s.sendMessage,
                     tint = if (canSend) c.onAccent else c.faint,
                     modifier = Modifier.size(20.dp)
                 )
@@ -759,23 +763,17 @@ private fun BootScreen(
     modifier: Modifier = Modifier
 ) {
     val c = Term.colors
+    val s = Term.strings
     val provider = settings.activeProvider
-    val starters = remember {
-        listOf(
-            "用簡單例子解釋 Kotlin Coroutines 的運作方式",
-            "把一段工作進度更新改寫得更精簡",
-            "比較 REST 與 GraphQL 各自適合的場景"
-        )
-    }
     val isLocal = ApiEndpointResolver.isLocalEndpoint(provider.baseUrl)
     val endpoint = provider.baseUrl
         .removePrefix("https://")
         .removePrefix("http://")
-        .ifBlank { "未設定" }
+        .ifBlank { s.unset }
     val keyValue = when {
         provider.apiKey.isNotBlank() -> maskKey(provider.apiKey)
-        isLocal -> "不需要（本機）"
-        else -> "未設定"
+        isLocal -> s.notRequiredLocal
+        else -> s.unset
     }
 
     Column(
@@ -790,23 +788,23 @@ private fun BootScreen(
         )
         Spacer(Modifier.height(2.dp))
         Text(
-            text = "多供應商終端 LLM 聊天客戶端",
+            text = s.appSubtitle,
             style = TermType.small,
             color = c.dim
         )
 
         Spacer(Modifier.height(20.dp))
-        ConfigLine("provider", "${provider.name} (${provider.protocol.label})")
+        ConfigLine("provider", "${provider.name} (${s.protocolLabel(provider.protocol)})")
         ConfigLine("endpoint", endpoint, isProblem = provider.baseUrl.isBlank())
-        ConfigLine("model", provider.model.ifBlank { "未設定" }, isProblem = provider.model.isBlank())
+        ConfigLine("model", provider.model.ifBlank { s.unset }, isProblem = provider.model.isBlank())
         ConfigLine("api key", keyValue, isProblem = provider.apiKey.isBlank() && !isLocal)
-        ConfigLine("stream", if (settings.streamResponses) "開啟" else "關閉")
+        ConfigLine("stream", if (settings.streamResponses) s.on else s.off)
         ConfigLine("temp", String.format(Locale.US, "%.1f", settings.temperature))
-        ConfigLine("thinking", settings.thinkingEffort.label)
+        ConfigLine("thinking", s.thinkingLabel(settings.thinkingEffort))
 
         if (settings.providers.size > 1) {
             Spacer(Modifier.height(18.dp))
-            Text(text = "# 供應商", style = TermType.small, color = c.dim)
+            Text(text = s.sectionProviders, style = TermType.small, color = c.dim)
             Spacer(Modifier.height(8.dp))
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -828,27 +826,27 @@ private fun BootScreen(
             Row {
                 Text(text = "! ", style = TermType.smallStrong, color = c.danger)
                 Text(
-                    text = "${provider.name} 還沒完成連線設定。填入 API Key，或切換成已設定好的供應商／本機 Ollama 即可開始。",
+                    text = s.providerSetupWarning(provider.name),
                     style = TermType.small,
                     color = c.text
                 )
             }
             Spacer(Modifier.height(16.dp))
             TermButton(
-                text = "設定連線",
+                text = s.configureConnection,
                 onClick = onOpenSettings,
                 filled = true,
                 modifier = Modifier.widthIn(min = 160.dp)
             )
         } else {
-            Text(text = "# 試試看", style = TermType.small, color = c.dim)
+            Text(text = s.sectionTryAsking, style = TermType.small, color = c.dim)
             Spacer(Modifier.height(6.dp))
-            starters.forEach { prompt ->
+            s.starters.forEach { prompt ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(2.dp))
-                        .clickable(onClickLabel = "送出這個問題") { onStarter(prompt) }
+                        .clickable(onClickLabel = s.sendMessage) { onStarter(prompt) }
                         .heightIn(min = 44.dp)
                         .padding(vertical = 10.dp),
                     verticalAlignment = Alignment.Top
@@ -902,6 +900,7 @@ private fun SessionDrawer(
     onOpenSettings: () -> Unit
 ) {
     val c = Term.colors
+    val s = Term.strings
     val dateFormat = remember { SimpleDateFormat("MM/dd HH:mm", Locale.getDefault()) }
 
     ModalDrawerSheet(
@@ -954,7 +953,7 @@ private fun SessionDrawer(
                     color = c.accent,
                     modifier = Modifier.width(PromptGutter)
                 )
-                Text(text = "新對話", style = TermType.bodyStrong, color = c.accent)
+                Text(text = s.newChat, style = TermType.bodyStrong, color = c.accent)
             }
             HorizontalDivider(color = c.line, thickness = 1.dp)
 
@@ -980,16 +979,17 @@ private fun SessionDrawer(
                             .padding(start = 16.dp, end = 4.dp, top = 9.dp, bottom = 9.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        val convTitle = s.displayTitle(conv.title, conv.messages.isEmpty())
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = conv.title,
+                                text = convTitle,
                                 style = if (selected) TermType.bodyStrong else TermType.body,
                                 color = c.text,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "${dateFormat.format(Date(conv.updatedAt))}   ${conv.messages.size} 則$tokenTag",
+                                text = "${dateFormat.format(Date(conv.updatedAt))}   ${s.messagesCount(conv.messages.size)}$tokenTag",
                                 style = TermType.tiny,
                                 color = c.dim,
                                 maxLines = 1,
@@ -1003,7 +1003,7 @@ private fun SessionDrawer(
                             ) {
                                 Icon(
                                     imageVector = AppIcons.Close,
-                                    contentDescription = "刪除對話 ${conv.title}",
+                                    contentDescription = "${s.delete} $convTitle",
                                     tint = c.faint,
                                     modifier = Modifier.size(16.dp)
                                 )
@@ -1029,7 +1029,7 @@ private fun SessionDrawer(
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(Modifier.width(10.dp))
-                Text(text = "供應商與連線設定", style = TermType.body, color = c.text)
+                Text(text = s.providerAndSettings, style = TermType.body, color = c.text)
             }
         }
     }
@@ -1049,6 +1049,7 @@ private fun ModelPickerSheet(
     onDismiss: () -> Unit
 ) {
     val c = Term.colors
+    val s = Term.strings
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var browsingProviderId by remember(activeProviderId) { mutableStateOf(activeProviderId) }
     val browsingProvider = providers.firstOrNull { it.id == browsingProviderId } ?: providers.first()
@@ -1084,7 +1085,7 @@ private fun ModelPickerSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "切換供應商與模型",
+                    text = s.switchProviderAndModel,
                     style = TermType.title,
                     color = c.text,
                     modifier = Modifier.weight(1f)
@@ -1092,9 +1093,9 @@ private fun ModelPickerSheet(
                 if (isFetching) {
                     TermSpinner()
                     Spacer(Modifier.width(6.dp))
-                    Text(text = "載入中", style = TermType.small, color = c.dim)
+                    Text(text = s.loading, style = TermType.small, color = c.dim)
                 } else {
-                    TermTextAction(label = "載入模型", onClick = { onFetch(browsingProvider.id) })
+                    TermTextAction(label = s.loadModels, onClick = { onFetch(browsingProvider.id) })
                 }
             }
 
@@ -1124,12 +1125,12 @@ private fun ModelPickerSheet(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "! ${browsingProvider.name} 尚未填寫 API Key 或端點",
+                        text = s.pickerMissingConfig(browsingProvider.name),
                         style = TermType.tiny,
                         color = c.danger,
                         modifier = Modifier.weight(1f)
                     )
-                    TermTextAction(label = "前往設定", color = c.accent, onClick = onOpenSettings)
+                    TermTextAction(label = s.openSettings, color = c.accent, onClick = onOpenSettings)
                 }
             }
 
@@ -1154,7 +1155,7 @@ private fun ModelPickerSheet(
                 )
                 Box(modifier = Modifier.weight(1f)) {
                     if (query.isEmpty()) {
-                        Text(text = "篩選，或輸入模型 ID", style = TermType.body, color = c.dim)
+                        Text(text = s.pickerSearchHint, style = TermType.body, color = c.dim)
                     }
                     BasicTextField(
                         value = query,
@@ -1192,7 +1193,7 @@ private fun ModelPickerSheet(
                 if (showCustom) {
                     item(key = "__custom") {
                         PickerRow(
-                            label = "使用 ${browsingProvider.name} / $trimmedQuery",
+                            label = s.useCustomModel(browsingProvider.name, trimmedQuery),
                             selected = false,
                             accentLabel = true,
                             onClick = { onPick(browsingProvider.id, trimmedQuery) }
@@ -1221,7 +1222,11 @@ private fun ModelPickerSheet(
                 if (models.isEmpty() && trimmedQuery.isEmpty()) {
                     item(key = "__empty") {
                         Text(
-                            text = "${browsingProvider.name}（${browsingProvider.protocol.label}）目前預設 ${browsingProvider.model.ifBlank { "未設定" }}。點右上「載入模型」可拉取清單，或直接輸入模型 ID。",
+                            text = s.pickerEmptyHint(
+                                browsingProvider.name,
+                                s.protocolLabel(browsingProvider.protocol),
+                                browsingProvider.model.ifBlank { s.unset }
+                            ),
                             style = TermType.small,
                             color = c.dim,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
@@ -1275,6 +1280,7 @@ private fun SessionStatsSheet(
     onDismiss: () -> Unit
 ) {
     val c = Term.colors
+    val s = Term.strings
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val est = if (stats.hasEstimated) "~" else ""
 
@@ -1312,7 +1318,7 @@ private fun SessionStatsSheet(
             )
             HorizontalDivider(color = c.line, thickness = 1.dp)
 
-            ConfigLine("turns", "${stats.responseCount} 次回覆")
+            ConfigLine("turns", s.turnsCount(stats.responseCount))
             ConfigLine("prompt", "$est${stats.totalPromptTokens} tok")
             ConfigLine("output", "$est${stats.totalCompletionTokens} tok")
             ConfigLine("total", "$est${stats.totalTokens} tok")
@@ -1334,7 +1340,7 @@ private fun SessionStatsSheet(
             }
             if (stats.hasEstimated) {
                 Text(
-                    text = "# 標有 ~ 的數值為伺服器未回傳 usage 時的本機估算值",
+                    text = s.statsEstimatedFootnote,
                     style = TermType.tiny,
                     color = c.faint,
                     modifier = Modifier.padding(top = 4.dp)
@@ -1355,6 +1361,7 @@ private fun ThinkingEffortSheet(
     onDismiss: () -> Unit
 ) {
     val c = Term.colors
+    val s = Term.strings
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     ModalBottomSheet(
@@ -1393,7 +1400,7 @@ private fun ThinkingEffortSheet(
                     color = c.text
                 )
                 Text(
-                    text = "${provider.name} (${provider.protocol.label})",
+                    text = "${provider.name} (${s.protocolLabel(provider.protocol)})",
                     style = TermType.tiny,
                     color = c.dim
                 )
@@ -1419,12 +1426,12 @@ private fun ThinkingEffortSheet(
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = effort.label,
+                            text = s.thinkingLabel(effort),
                             style = if (selected) TermType.bodyStrong else TermType.body,
                             color = if (selected) c.accent else c.text
                         )
                         Text(
-                            text = effort.protocolHint(provider.protocol),
+                            text = s.protocolHint(effort, provider.protocol),
                             style = TermType.tiny,
                             color = c.dim,
                             maxLines = 1,
@@ -1435,7 +1442,7 @@ private fun ThinkingEffortSheet(
             }
 
             Text(
-                text = "# 若目前模型不支援思考參數，將自動降級並正常送出對話",
+                text = s.thinkingFallbackNote,
                 style = TermType.tiny,
                 color = c.faint,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
@@ -1465,7 +1472,7 @@ private fun ConfirmDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text(text = "[取消]", style = TermType.small, color = c.dim)
+                Text(text = "[${Term.strings.cancel}]", style = TermType.small, color = c.dim)
             }
         }
     )

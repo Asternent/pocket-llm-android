@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="com.pocketllm.chat.domain.MarkdownParserAndStoreTest" tests="3" skipped="0" failures="0" errors="0" timestamp="2026-12-12T13:11:19" hostname="DESKTOP-RMQ0QI7" time="0.138">
-  <properties/>
-  <testcase name="handlesUnclosedCodeFenceDuringStreaming" classname="com.pocketllm.chat.domain.MarkdownParserAndStoreTest" time="0.019"/>
-  <testcase name="fileSettingsStorePersistsAndReloadsDesktopOllamaDefault" classname="com.pocketllm.chat.domain.MarkdownParserAndStoreTest" time="0.099"/>
-  <testcase name="parsesHeadingsListsQuotesAndClosedCodeBlock" classname="com.pocketllm.chat.domain.MarkdownParserAndStoreTest" time="0.018"/>
-  <system-out><![CDATA[]]></system-out>
-  <system-err><![CDATA[]]></system-err>
-</testsuite>

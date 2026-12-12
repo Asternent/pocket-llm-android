@@ -3,6 +3,8 @@ package com.pocketllm.chat.data.remote
 import com.pocketllm.chat.data.model.ChatMessage
 import com.pocketllm.chat.data.model.LlmSettings
 import com.pocketllm.chat.data.model.MessageRole
+import com.pocketllm.chat.i18n.AppStrings
+import com.pocketllm.chat.i18n.Strings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -66,7 +68,8 @@ class OpenAiCompatClient(
 ) : LlmClient {
 
     override fun streamChat(settings: LlmSettings, history: List<ChatMessage>): Flow<StreamDelta> = flow {
-        validateSettings(settings)
+        val s = Strings.resolve(settings.language)
+        validateSettings(settings, s)
 
         val provider = settings.activeProvider
         val endpoint = ApiEndpointResolver.chatCompletionsUrl(provider.baseUrl)
@@ -89,7 +92,7 @@ class OpenAiCompatClient(
         }
 
         try {
-            var response = executeCall(activeCall)
+            var response = executeCall(activeCall, s)
 
             // Graceful fallback for models/proxies that reject `stream_options` or `reasoning_effort`
             var retriesLeft = 2
@@ -99,7 +102,7 @@ class OpenAiCompatClient(
                 val dropReasoning = includeReasoningEffort && looksLikeReasoningRejection(errBody)
                 if (!dropStreamOpts && !dropReasoning) {
                     response.close()
-                    throw mapHttpError(400, errBody)
+                    throw mapHttpError(400, errBody, s)
                 }
                 response.close()
                 if (dropStreamOpts) includeStreamUsage = false
@@ -112,21 +115,21 @@ class OpenAiCompatClient(
                     includeStreamUsage = includeStreamUsage,
                     includeReasoningEffort = includeReasoningEffort
                 )
-                response = executeCall(activeCall)
+                response = executeCall(activeCall, s)
             }
 
             response.use { resp ->
                 if (!resp.isSuccessful) {
                     val errorBody = runCatching { resp.body?.string().orEmpty() }.getOrDefault("")
-                    throw mapHttpError(resp.code, errorBody)
+                    throw mapHttpError(resp.code, errorBody, s)
                 }
 
-                val body = resp.body ?: throw LlmApiException("伺服器回傳空內容，請確認端點設定。")
+                val body = resp.body ?: throw LlmApiException(s.errEmptyBody)
                 val contentType = resp.header("Content-Type").orEmpty().lowercase()
 
                 if (!settings.streamResponses || contentType.contains("application/json")) {
                     val raw = body.string()
-                    emitNonStreamingResponse(raw) { delta -> emit(delta) }
+                    emitNonStreamingResponse(raw, s) { delta -> emit(delta) }
                     emit(StreamDelta.Done)
                 } else {
                     val source = body.source()
@@ -136,7 +139,7 @@ class OpenAiCompatClient(
                             source.readUtf8Line()
                         } catch (e: IOException) {
                             if (activeCall.isCanceled()) throw CancellationException("Stream canceled", e)
-                            throw mapNetworkException(e)
+                            throw mapNetworkException(e, s)
                         } ?: break
 
                         val trimmed = line.trim()
@@ -152,7 +155,7 @@ class OpenAiCompatClient(
                             }
                         } else if (trimmed.startsWith("{")) {
                             // Some OpenAI-compatible servers return plain JSON without SSE headers
-                            emitNonStreamingResponse(trimmed) { delta -> emit(delta) }
+                            emitNonStreamingResponse(trimmed, s) { delta -> emit(delta) }
                             break
                         }
                     }
@@ -197,12 +200,12 @@ class OpenAiCompatClient(
         return httpClient.newCall(requestBuilder.build())
     }
 
-    private fun executeCall(call: okhttp3.Call): Response {
+    private fun executeCall(call: okhttp3.Call, s: AppStrings): Response {
         return try {
             call.execute()
         } catch (e: IOException) {
             if (call.isCanceled()) throw CancellationException("Request canceled", e)
-            throw mapNetworkException(e)
+            throw mapNetworkException(e, s)
         }
     }
 
@@ -223,6 +226,7 @@ class OpenAiCompatClient(
     }
 
     override suspend fun fetchModels(settings: LlmSettings): Result<List<String>> = withContext(Dispatchers.IO) {
+        val s = Strings.resolve(settings.language)
         runCatching {
             val provider = settings.activeProvider
             val endpoint = ApiEndpointResolver.modelsUrl(provider.baseUrl)
@@ -238,18 +242,18 @@ class OpenAiCompatClient(
             val response = try {
                 httpClient.newCall(requestBuilder.build()).execute()
             } catch (e: IOException) {
-                throw mapNetworkException(e)
+                throw mapNetworkException(e, s)
             }
 
             response.use { resp ->
                 val raw = runCatching { resp.body?.string().orEmpty() }.getOrDefault("")
                 if (!resp.isSuccessful) {
-                    throw mapHttpError(resp.code, raw)
+                    throw mapHttpError(resp.code, raw, s)
                 }
                 val parsed = runCatching {
                     json.decodeFromString<ModelsListResponse>(raw)
                 }.getOrElse {
-                    throw LlmApiException("無法解析模型清單格式，請確認伺服器支援 /models 端點。")
+                    throw LlmApiException(s.errParseModelsFailed)
                 }
                 parsed.data
                     .map { it.id.trim() }
@@ -261,22 +265,23 @@ class OpenAiCompatClient(
     }
 
     override suspend fun testConnection(settings: LlmSettings): Result<ConnectionCheckResult> {
+        val s = Strings.resolve(settings.language)
         val provider = settings.activeProvider
         val base = ApiEndpointResolver.normalizeBaseUrl(provider.baseUrl)
         if (base.isEmpty()) {
-            return Result.failure(LlmApiException("請先填寫 API Base URL。"))
+            return Result.failure(LlmApiException(s.errMissingBaseUrl))
         }
         if (provider.apiKey.isBlank() && !ApiEndpointResolver.isLocalEndpoint(base)) {
-            return Result.failure(LlmApiException("此遠端端點需要填寫 API Key。"))
+            return Result.failure(LlmApiException(s.errLocalOrRemoteKeyNeeded))
         }
 
         val modelsResult = fetchModels(settings)
         return modelsResult.fold(
             onSuccess = { models ->
                 val summary = if (models.isEmpty()) {
-                    "連線成功（伺服器未回傳模型列表，請手動輸入模型名稱）"
+                    s.connSuccessNoModels
                 } else {
-                    "連線成功，共偵測到 ${models.size} 個可用模型"
+                    s.detectedModels(models.size)
                 }
                 Result.success(ConnectionCheckResult(summary = summary, models = models))
             },
@@ -286,17 +291,17 @@ class OpenAiCompatClient(
         )
     }
 
-    private fun validateSettings(settings: LlmSettings) {
+    private fun validateSettings(settings: LlmSettings, s: AppStrings) {
         val provider = settings.activeProvider
         val base = ApiEndpointResolver.normalizeBaseUrl(provider.baseUrl)
         if (base.isEmpty()) {
-            throw LlmApiException("請先在設定中填寫 API Base URL。")
+            throw LlmApiException(s.errMissingBaseUrl)
         }
         if (provider.model.isBlank()) {
-            throw LlmApiException("請先在設定中指定模型名稱（例如 gpt-4o-mini）。")
+            throw LlmApiException(s.errMissingModel)
         }
         if (provider.apiKey.isBlank() && !ApiEndpointResolver.isLocalEndpoint(base)) {
-            throw LlmApiException("尚未設定 API Key，請點選右上角設定填入後再試。")
+            throw LlmApiException(s.errMissingApiKey)
         }
     }
 
@@ -351,17 +356,18 @@ class OpenAiCompatClient(
 
     private suspend fun emitNonStreamingResponse(
         rawJson: String,
+        s: AppStrings,
         emit: suspend (StreamDelta) -> Unit
     ) {
         val parsed = runCatching {
             json.decodeFromString<ChatCompletionResponse>(rawJson)
         }.getOrElse { e ->
-            throw LlmApiException("回應格式解析失敗：${e.message ?: "非預期的 JSON 格式"}", cause = e)
+            throw LlmApiException("${s.errRequestFailed}: ${e.message.orEmpty()}", cause = e)
         }
 
         val firstChoice = parsed.choices.firstOrNull()
         val firstMessage = firstChoice?.message
-            ?: throw LlmApiException("伺服器未回傳任何回覆內容。")
+            ?: throw LlmApiException(s.errEmptyResponse)
 
         if (!parsed.model.isNullOrBlank() || !firstChoice.finishReason.isNullOrBlank()) {
             emit(StreamDelta.Meta(model = parsed.model, finishReason = firstChoice.finishReason))
@@ -374,37 +380,25 @@ class OpenAiCompatClient(
         if (!firstMessage.content.isNullOrEmpty()) {
             emit(StreamDelta.Content(firstMessage.content))
         }
-
         parsed.usage?.toDomain()?.let { usage ->
             emit(StreamDelta.Usage(usage))
         }
     }
 
-    private fun mapHttpError(code: Int, rawBody: String): LlmApiException {
+    private fun mapHttpError(code: Int, rawBody: String, s: AppStrings): LlmApiException {
         val apiDetail = runCatching {
             json.decodeFromString<ApiErrorEnvelope>(rawBody).error?.message
         }.getOrNull()?.takeIf { it.isNotBlank() }
 
-        val friendly = when (code) {
-            400 -> "請求參數無效（HTTP 400）"
-            401 -> "API Key 無效或已過期（HTTP 401），請檢查設定"
-            403 -> "沒有存取此模型的權限（HTTP 403）"
-            404 -> "找不到 API 路徑或模型名稱（HTTP 404），請檢查 Base URL 與模型 ID"
-            429 -> "請求過於頻繁或額度不足（HTTP 429），請稍後再試"
-            in 500..599 -> "模型伺服器暫時異常（HTTP $code），請稍後再試"
-            else -> "API 請求失敗（HTTP $code）"
-        }
-
-        val fullMessage = if (apiDetail != null) "$friendly\n$apiDetail" else friendly
-        return LlmApiException(fullMessage, httpCode = code)
+        return LlmApiException(s.httpError(code, apiDetail), httpCode = code)
     }
 
-    private fun mapNetworkException(e: IOException): LlmApiException {
+    private fun mapNetworkException(e: IOException, s: AppStrings): LlmApiException {
         val message = when (e) {
-            is UnknownHostException -> "無法解析伺服器位址，請確認網路連線與 Base URL 是否正確。"
-            is ConnectException -> "無法連線至伺服器，請確認服務已啟動且位址可連線。"
-            is SocketTimeoutException -> "連線逾時，模型回應時間過長或網路不穩定。"
-            else -> "網路連線錯誤：${e.localizedMessage ?: e.javaClass.simpleName}"
+            is UnknownHostException -> s.errUnknownHost
+            is ConnectException -> s.errConnectFailed
+            is SocketTimeoutException -> s.errTimeout
+            else -> "${s.errConnectFailed} (${e.localizedMessage ?: e.javaClass.simpleName})"
         }
         return LlmApiException(message, cause = e)
     }

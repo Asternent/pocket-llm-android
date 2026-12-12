@@ -194,7 +194,7 @@ private fun CodeBlockBox(
                 )
             }
             Spacer(Modifier.weight(1f))
-            TermTextAction(label = "複製", onClick = onCopy)
+            TermTextAction(label = Term.strings.copy, onClick = onCopy)
         }
         HorizontalDivider(color = c.line, thickness = 1.dp)
         Box(

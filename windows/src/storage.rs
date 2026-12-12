@@ -71,7 +71,7 @@ fn write_atomically(path: &Path, content: &str) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::ThinkingEffort;
+    use crate::models::{AppLanguage, ThinkingEffort};
 
     #[test]
     fn roundtrips_settings_and_conversations() {
@@ -80,10 +80,12 @@ mod tests {
 
         let mut s = store.load_settings();
         s.thinking_effort = ThinkingEffort::High;
+        s.language = AppLanguage::En;
         store.save_settings(&s);
 
         let reloaded = store.load_settings();
         assert_eq!(reloaded.thinking_effort, ThinkingEffort::High);
+        assert_eq!(reloaded.language, AppLanguage::En);
 
         let _ = fs::remove_dir_all(dir);
     }

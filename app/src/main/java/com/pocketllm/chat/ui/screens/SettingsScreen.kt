@@ -54,6 +54,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.pocketllm.chat.data.model.ApiProtocol
+import com.pocketllm.chat.data.model.AppLanguage
 import com.pocketllm.chat.data.model.LlmSettings
 import com.pocketllm.chat.data.model.ProviderConfig
 import com.pocketllm.chat.data.model.ProviderPreset
@@ -61,6 +62,7 @@ import com.pocketllm.chat.data.model.ThemeMode
 import com.pocketllm.chat.data.model.ThinkingEffort
 import com.pocketllm.chat.data.remote.ApiEndpointResolver
 import com.pocketllm.chat.domain.ConnectionTestStatus
+import com.pocketllm.chat.i18n.Strings
 import com.pocketllm.chat.ui.components.AppIcons
 import com.pocketllm.chat.ui.components.TermButton
 import com.pocketllm.chat.ui.components.TermSpinner
@@ -95,7 +97,10 @@ fun SettingsScreen(
     var showMetrics by remember(settings) { mutableStateOf(settings.showMetrics) }
     var thinkingEffort by remember(settings) { mutableStateOf(settings.thinkingEffort) }
     var themeMode by remember(settings) { mutableStateOf(settings.themeMode) }
+    var language by remember(settings) { mutableStateOf(settings.language) }
     var showApiKey by remember { mutableStateOf(false) }
+
+    val s = remember(language) { Strings.resolve(language) }
 
     DisposableEffect(Unit) {
         onDispose { onClearConnectionStatus() }
@@ -117,7 +122,8 @@ fun SettingsScreen(
         streamResponses = streamResponses,
         showMetrics = showMetrics,
         thinkingEffort = thinkingEffort,
-        themeMode = themeMode
+        themeMode = themeMode,
+        language = language
     )
 
     val resolvedPreview = remember(editing.protocol, editing.baseUrl, editing.model) {
@@ -152,7 +158,7 @@ fun SettingsScreen(
                 IconButton(onClick = onBack) {
                     Icon(
                         imageVector = AppIcons.Back,
-                        contentDescription = "返回對話",
+                        contentDescription = s.backToChat,
                         tint = c.dim,
                         modifier = Modifier.size(20.dp)
                     )
@@ -185,18 +191,18 @@ fun SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "# 供應商（點選切換與編輯）",
+                        text = s.sectionProvidersEdit,
                         style = TermType.small,
                         color = c.dim,
                         modifier = Modifier.weight(1f)
                     )
                     TermTextAction(
-                        label = "+ 新增",
+                        label = s.addProvider,
                         color = c.accent,
                         onClick = {
                             val newProvider = ProviderConfig(
                                 id = UUID.randomUUID().toString(),
-                                name = "自訂 ${providers.size + 1}",
+                                name = s.customProviderIndexed(providers.size + 1),
                                 protocol = ApiProtocol.OPENAI_COMPAT,
                                 baseUrl = "",
                                 apiKey = "",
@@ -236,7 +242,7 @@ fun SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "# 連線（${editing.name}）",
+                        text = s.connectionSection(editing.name),
                         style = TermType.small,
                         color = c.dim,
                         maxLines = 1,
@@ -245,7 +251,7 @@ fun SettingsScreen(
                     )
                     if (providers.size > 1) {
                         TermTextAction(
-                            label = "刪除",
+                            label = s.delete,
                             color = c.danger,
                             onClick = {
                                 val remaining = providers.filterNot { it.id == editing.id }
@@ -261,7 +267,7 @@ fun SettingsScreen(
                     label = "name",
                     value = editing.name,
                     onValueChange = { v -> updateEditing { it.copy(name = v) } },
-                    placeholder = "例如：OpenAI / 公司內網 vLLM"
+                    placeholder = s.providerNamePlaceholder
                 )
 
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -272,7 +278,7 @@ fun SettingsScreen(
                     ) {
                         ApiProtocol.entries.forEach { proto ->
                             TermToken(
-                                label = proto.label,
+                                label = s.protocolLabel(proto),
                                 selected = editing.protocol == proto,
                                 onClick = {
                                     updateEditing { current ->
@@ -317,7 +323,7 @@ fun SettingsScreen(
                 )
 
                 TermField(
-                    label = if (isLocalEndpoint) "api key（本機可留空）" else "api key",
+                    label = if (isLocalEndpoint) s.apiKeyLocalLabel else "api key",
                     value = editing.apiKey,
                     onValueChange = { v ->
                         updateEditing { it.copy(apiKey = v) }
@@ -335,7 +341,7 @@ fun SettingsScreen(
                     },
                     trailing = {
                         TermTextAction(
-                            label = if (showApiKey) "隱藏" else "顯示",
+                            label = if (showApiKey) s.hide else s.show,
                             onClick = { showApiKey = !showApiKey }
                         )
                     }
@@ -360,7 +366,7 @@ fun SettingsScreen(
                             }
                         } else {
                             TermTextAction(
-                                label = "載入",
+                                label = s.load,
                                 enabled = editing.baseUrl.isNotBlank(),
                                 color = if (editing.baseUrl.isNotBlank()) c.accent else c.faint,
                                 onClick = { onFetchModels(currentDraft()) }
@@ -372,7 +378,7 @@ fun SettingsScreen(
                 if (discoveredModels.isNotEmpty()) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            text = "可用模型（${discoveredModels.size}）",
+                            text = s.availableModelsCount(discoveredModels.size),
                             style = TermType.tiny,
                             color = c.dim
                         )
@@ -425,12 +431,12 @@ fun SettingsScreen(
             HorizontalDivider(color = c.line, thickness = 1.dp)
 
             // Generation parameters
-            ConfigSection(heading = "生成") {
+            ConfigSection(heading = s.sectionGeneration) {
                 TermField(
-                    label = "system prompt（選填）",
+                    label = s.systemPromptLabel,
                     value = systemPrompt,
                     onValueChange = { systemPrompt = it },
-                    placeholder = "例如：請用繁體中文簡潔回答。",
+                    placeholder = s.systemPromptPlaceholder,
                     singleLine = false,
                     minLines = 2,
                     maxLines = 5
@@ -438,9 +444,9 @@ fun SettingsScreen(
 
                 val roundedTemp = snapTemp(temperature)
                 val tempHint = when {
-                    roundedTemp <= 0.3f -> "精準"
-                    roundedTemp <= 0.9f -> "均衡"
-                    else -> "發散"
+                    roundedTemp <= 0.3f -> s.tempPrecise
+                    roundedTemp <= 0.9f -> s.tempBalanced
+                    else -> s.tempCreative
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -489,21 +495,21 @@ fun SettingsScreen(
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(text = "thinking（思考深度）", style = TermType.tiny, color = c.dim)
+                    Text(text = s.thinkingDepthLabel, style = TermType.tiny, color = c.dim)
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         ThinkingEffort.entries.forEach { effort ->
                             TermToken(
-                                label = effort.label,
+                                label = s.thinkingLabel(effort),
                                 selected = thinkingEffort == effort,
                                 onClick = { thinkingEffort = effort }
                             )
                         }
                     }
                     Text(
-                        text = "→ ${thinkingEffort.protocolHint(editing.protocol)}",
+                        text = "→ ${s.protocolHint(thinkingEffort, editing.protocol)}",
                         style = TermType.tiny,
                         color = c.faint,
                         maxLines = 1,
@@ -513,14 +519,18 @@ fun SettingsScreen(
 
                 ToggleRow(
                     key = "stream",
-                    description = "邊生成邊顯示輸出",
+                    description = s.streamDesc,
+                    onLabel = s.on,
+                    offLabel = s.off,
                     enabled = streamResponses,
                     onChange = { streamResponses = it }
                 )
 
                 ToggleRow(
                     key = "metrics",
-                    description = "顯示速度、首字延遲與 Token 消耗",
+                    description = s.metricsDesc,
+                    onLabel = s.on,
+                    offLabel = s.off,
                     enabled = showMetrics,
                     onChange = { showMetrics = it }
                 )
@@ -528,17 +538,32 @@ fun SettingsScreen(
 
             HorizontalDivider(color = c.line, thickness = 1.dp)
 
-            // Appearance
-            ConfigSection(heading = "外觀") {
+            // Appearance & Language
+            ConfigSection(heading = s.sectionAppearance) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     ThemeMode.entries.forEach { mode ->
                         TermToken(
-                            label = mode.label,
+                            label = s.themeLabel(mode),
                             selected = themeMode == mode,
                             onClick = { themeMode = mode }
+                        )
+                    }
+                }
+            }
+
+            ConfigSection(heading = s.sectionLanguage) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    AppLanguage.entries.forEach { lang ->
+                        TermToken(
+                            label = s.languageLabel(lang),
+                            selected = language == lang,
+                            onClick = { language = lang }
                         )
                     }
                 }
@@ -562,7 +587,7 @@ fun SettingsScreen(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 TermButton(
-                    text = if (isTestingConnection) "測試中" else "測試連線",
+                    text = if (isTestingConnection) s.testing else s.testConnection,
                     onClick = { onTestConnection(currentDraft()) },
                     filled = false,
                     enabled = editing.baseUrl.isNotBlank(),
@@ -570,7 +595,7 @@ fun SettingsScreen(
                     modifier = Modifier.weight(1f)
                 )
                 TermButton(
-                    text = "儲存並啟用",
+                    text = s.saveAndEnable,
                     onClick = {
                         onSave(currentDraft())
                         onBack()
@@ -588,6 +613,8 @@ fun SettingsScreen(
 private fun ToggleRow(
     key: String,
     description: String,
+    onLabel: String,
+    offLabel: String,
     enabled: Boolean,
     onChange: (Boolean) -> Unit
 ) {
@@ -601,8 +628,8 @@ private fun ToggleRow(
             Text(text = description, style = TermType.small, color = c.text)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            TermToken(label = "開啟", selected = enabled, onClick = { onChange(true) })
-            TermToken(label = "關閉", selected = !enabled, onClick = { onChange(false) })
+            TermToken(label = onLabel, selected = enabled, onClick = { onChange(true) })
+            TermToken(label = offLabel, selected = !enabled, onClick = { onChange(false) })
         }
     }
 }
@@ -615,7 +642,7 @@ private fun ConfigSection(
     val c = Term.colors
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(
-            text = "# $heading",
+            text = heading,
             style = TermType.small,
             color = c.dim
         )

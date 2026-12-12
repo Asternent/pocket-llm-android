@@ -2,6 +2,7 @@ use crate::endpoints::{
     anthropic_messages_url, anthropic_models_url, gemini_generate_url, gemini_models_url,
     is_local_endpoint, normalize_base_url, openai_chat_url, openai_models_url,
 };
+use crate::i18n::{strings_for, Strings};
 use crate::models::{ApiProtocol, ChatMessage, LlmSettings, MessageRole, ThinkingEffort};
 use futures_util::StreamExt;
 use reqwest::Client;
@@ -59,10 +60,11 @@ pub async fn stream_chat<F>(
 }
 
 pub async fn fetch_models(client: &Client, settings: &LlmSettings) -> Result<Vec<String>, String> {
+    let s = strings_for(settings.language);
     let provider = settings.active_provider();
     let base = normalize_base_url(&provider.base_url);
     if base.is_empty() {
-        return Err("請先填寫 API Base URL。".to_string());
+        return Err(s.err_missing_base_url.to_string());
     }
 
     match provider.protocol {
@@ -72,13 +74,13 @@ pub async fn fetch_models(client: &Client, settings: &LlmSettings) -> Result<Vec
             if !provider.api_key.trim().is_empty() {
                 req = req.header("Authorization", format!("Bearer {}", provider.api_key.trim()));
             }
-            let resp = req.send().await.map_err(map_network_err)?;
+            let resp = req.send().await.map_err(|e| map_network_err(e, s))?;
             let status = resp.status().as_u16();
             let raw = resp.text().await.unwrap_or_default();
             if !(200..300).contains(&status) {
-                return Err(map_http_err(status, &raw));
+                return Err(map_http_err(status, &raw, s));
             }
-            parse_openai_models(&raw)
+            parse_openai_models(&raw, s)
         }
         ApiProtocol::Anthropic => {
             let url = anthropic_models_url(&base)?;
@@ -89,13 +91,13 @@ pub async fn fetch_models(client: &Client, settings: &LlmSettings) -> Result<Vec
             if !provider.api_key.trim().is_empty() {
                 req = req.header("x-api-key", provider.api_key.trim());
             }
-            let resp = req.send().await.map_err(map_network_err)?;
+            let resp = req.send().await.map_err(|e| map_network_err(e, s))?;
             let status = resp.status().as_u16();
             let raw = resp.text().await.unwrap_or_default();
             if !(200..300).contains(&status) {
-                return Err(map_http_err(status, &raw));
+                return Err(map_http_err(status, &raw, s));
             }
-            parse_openai_models(&raw)
+            parse_openai_models(&raw, s)
         }
         ApiProtocol::Gemini => {
             let url = gemini_models_url(&base)?;
@@ -103,13 +105,13 @@ pub async fn fetch_models(client: &Client, settings: &LlmSettings) -> Result<Vec
             if !provider.api_key.trim().is_empty() {
                 req = req.header("x-goog-api-key", provider.api_key.trim());
             }
-            let resp = req.send().await.map_err(map_network_err)?;
+            let resp = req.send().await.map_err(|e| map_network_err(e, s))?;
             let status = resp.status().as_u16();
             let raw = resp.text().await.unwrap_or_default();
             if !(200..300).contains(&status) {
-                return Err(map_http_err(status, &raw));
+                return Err(map_http_err(status, &raw, s));
             }
-            parse_gemini_models(&raw)
+            parse_gemini_models(&raw, s)
         }
     }
 }
@@ -118,19 +120,20 @@ pub async fn test_connection(
     client: &Client,
     settings: &LlmSettings,
 ) -> Result<(String, Vec<String>), String> {
+    let s = strings_for(settings.language);
     let provider = settings.active_provider();
     let base = normalize_base_url(&provider.base_url);
     if base.is_empty() {
-        return Err("請先填寫 API Base URL。".to_string());
+        return Err(s.err_missing_base_url.to_string());
     }
     if provider.api_key.trim().is_empty() && !is_local_endpoint(&base) {
-        return Err("此遠端端點需要填寫 API Key。".to_string());
+        return Err(s.err_local_or_remote_key_needed.to_string());
     }
     let models = fetch_models(client, settings).await?;
     let summary = if models.is_empty() {
-        "連線成功（伺服器未回傳模型列表，請手動輸入模型名稱）".to_string()
+        s.conn_success_no_models.to_string()
     } else {
-        format!("連線成功，共偵測到 {} 個可用模型", models.len())
+        s.detected_models(models.len())
     };
     Ok((summary, models))
 }
@@ -141,8 +144,9 @@ async fn stream_openai<F: FnMut(StreamEvent)>(
     history: &[ChatMessage],
     emit: &mut F,
 ) -> Result<(), String> {
+    let s = strings_for(settings.language);
     let provider = settings.active_provider();
-    validate_provider(provider)?;
+    validate_provider(provider, s)?;
     let url = openai_chat_url(&provider.base_url)?;
 
     let mut api_messages = Vec::new();
@@ -165,6 +169,7 @@ async fn stream_openai<F: FnMut(StreamEvent)>(
         &api_messages,
         include_stream_usage,
         include_reasoning,
+        s,
     )
     .await?;
 
@@ -183,7 +188,7 @@ async fn stream_openai<F: FnMut(StreamEvent)>(
                 || lower.contains("extra_forbidden")
                 || lower.contains("unrecognized"));
         if !drop_usage && !drop_reasoning {
-            return Err(map_http_err(400, &err_body));
+            return Err(map_http_err(400, &err_body, s));
         }
         if drop_usage {
             include_stream_usage = false;
@@ -199,6 +204,7 @@ async fn stream_openai<F: FnMut(StreamEvent)>(
             &api_messages,
             include_stream_usage,
             include_reasoning,
+            s,
         )
         .await?;
     }
@@ -206,7 +212,7 @@ async fn stream_openai<F: FnMut(StreamEvent)>(
     let status = resp.status().as_u16();
     if !(200..300).contains(&status) {
         let body = resp.text().await.unwrap_or_default();
-        return Err(map_http_err(status, &body));
+        return Err(map_http_err(status, &body, s));
     }
 
     let content_type = resp
@@ -217,12 +223,12 @@ async fn stream_openai<F: FnMut(StreamEvent)>(
         .to_lowercase();
 
     if !settings.stream_responses || content_type.contains("application/json") {
-        let raw = resp.text().await.map_err(map_network_err)?;
-        parse_openai_non_streaming(&raw, emit)?;
+        let raw = resp.text().await.map_err(|e| map_network_err(e, s))?;
+        parse_openai_non_streaming(&raw, s, emit)?;
         return Ok(());
     }
 
-    consume_sse_lines(resp, |line| {
+    consume_sse_lines(resp, s, |line| {
         if let Some(data) = line.strip_prefix("data:") {
             let payload = data.trim();
             if payload == "[DONE]" {
@@ -232,7 +238,7 @@ async fn stream_openai<F: FnMut(StreamEvent)>(
                 parse_openai_sse_chunk(payload, emit);
             }
         } else if line.starts_with('{') {
-            parse_openai_non_streaming(line, emit)?;
+            parse_openai_non_streaming(line, s, emit)?;
             return Ok(false);
         }
         Ok(true)
@@ -247,6 +253,7 @@ async fn send_openai_req(
     messages: &[Value],
     include_usage: bool,
     include_reasoning: bool,
+    s: &'static Strings,
 ) -> Result<reqwest::Response, String> {
     let provider = settings.active_provider();
     let mut body = json!({
@@ -280,7 +287,7 @@ async fn send_openai_req(
     if !provider.api_key.trim().is_empty() {
         req = req.header("Authorization", format!("Bearer {}", provider.api_key.trim()));
     }
-    req.send().await.map_err(map_network_err)
+    req.send().await.map_err(|e| map_network_err(e, s))
 }
 
 async fn stream_anthropic<F: FnMut(StreamEvent)>(
@@ -289,8 +296,9 @@ async fn stream_anthropic<F: FnMut(StreamEvent)>(
     history: &[ChatMessage],
     emit: &mut F,
 ) -> Result<(), String> {
+    let s = strings_for(settings.language);
     let provider = settings.active_provider();
-    validate_provider(provider)?;
+    validate_provider(provider, s)?;
     let url = anthropic_messages_url(&provider.base_url)?;
 
     let mut merged: Vec<(String, String)> = Vec::new();
@@ -313,7 +321,7 @@ async fn stream_anthropic<F: FnMut(StreamEvent)>(
         merged.push((role.to_string(), m.content.clone()));
     }
     if merged.is_empty() {
-        return Err("沒有可送出的對話訊息。".to_string());
+        return Err(s.err_no_messages.to_string());
     }
     let api_messages: Vec<Value> = merged
         .into_iter()
@@ -321,23 +329,23 @@ async fn stream_anthropic<F: FnMut(StreamEvent)>(
         .collect();
 
     let mut include_thinking = settings.thinking_effort != ThinkingEffort::Auto;
-    let mut resp = send_anthropic_req(client, &url, settings, &api_messages, include_thinking).await?;
+    let mut resp = send_anthropic_req(client, &url, settings, &api_messages, include_thinking, s).await?;
 
     if resp.status().as_u16() == 400 && include_thinking {
         let err_body = resp.text().await.unwrap_or_default();
         let lower = err_body.to_lowercase();
         if lower.contains("thinking") || lower.contains("budget_tokens") || lower.contains("extra_forbidden") {
             include_thinking = false;
-            resp = send_anthropic_req(client, &url, settings, &api_messages, include_thinking).await?;
+            resp = send_anthropic_req(client, &url, settings, &api_messages, include_thinking, s).await?;
         } else {
-            return Err(map_http_err(400, &err_body));
+            return Err(map_http_err(400, &err_body, s));
         }
     }
 
     let status = resp.status().as_u16();
     if !(200..300).contains(&status) {
         let body = resp.text().await.unwrap_or_default();
-        return Err(map_http_err(status, &body));
+        return Err(map_http_err(status, &body, s));
     }
 
     let content_type = resp
@@ -348,8 +356,8 @@ async fn stream_anthropic<F: FnMut(StreamEvent)>(
         .to_lowercase();
 
     if !settings.stream_responses || content_type.contains("application/json") {
-        let raw = resp.text().await.map_err(map_network_err)?;
-        parse_anthropic_non_streaming(&raw, emit)?;
+        let raw = resp.text().await.map_err(|e| map_network_err(e, s))?;
+        parse_anthropic_non_streaming(&raw, s, emit)?;
         return Ok(());
     }
 
@@ -357,7 +365,7 @@ async fn stream_anthropic<F: FnMut(StreamEvent)>(
     let mut output_tokens: Option<u32> = None;
     let mut cache_read: Option<u32> = None;
 
-    consume_sse_lines(resp, |line| {
+    consume_sse_lines(resp, s, |line| {
         if let Some(data) = line.strip_prefix("data:") {
             let payload = data.trim();
             if payload.is_empty() || payload == "[DONE]" {
@@ -429,7 +437,7 @@ async fn stream_anthropic<F: FnMut(StreamEvent)>(
                             .get("error")
                             .and_then(|e| e.get("message"))
                             .and_then(|m| m.as_str())
-                            .unwrap_or("Anthropic 串流回應發生錯誤");
+                            .unwrap_or(s.err_request_failed);
                         return Err(msg.to_string());
                     }
                     _ => {}
@@ -459,6 +467,7 @@ async fn send_anthropic_req(
     settings: &LlmSettings,
     messages: &[Value],
     include_thinking: bool,
+    s: &'static Strings,
 ) -> Result<reqwest::Response, String> {
     let provider = settings.active_provider();
     let effort = settings.thinking_effort;
@@ -516,7 +525,7 @@ async fn send_anthropic_req(
     if !provider.api_key.trim().is_empty() {
         req = req.header("x-api-key", provider.api_key.trim());
     }
-    req.send().await.map_err(map_network_err)
+    req.send().await.map_err(|e| map_network_err(e, s))
 }
 
 async fn stream_gemini<F: FnMut(StreamEvent)>(
@@ -525,8 +534,9 @@ async fn stream_gemini<F: FnMut(StreamEvent)>(
     history: &[ChatMessage],
     emit: &mut F,
 ) -> Result<(), String> {
+    let s = strings_for(settings.language);
     let provider = settings.active_provider();
-    validate_provider(provider)?;
+    validate_provider(provider, s)?;
     let url = gemini_generate_url(&provider.base_url, &provider.model, settings.stream_responses)?;
 
     let contents: Vec<Value> = history
@@ -542,11 +552,11 @@ async fn stream_gemini<F: FnMut(StreamEvent)>(
         })
         .collect();
     if contents.is_empty() {
-        return Err("沒有可送出的對話訊息。".to_string());
+        return Err(s.err_no_messages.to_string());
     }
 
     let mut include_thinking = settings.thinking_effort != ThinkingEffort::Auto;
-    let mut resp = send_gemini_req(client, &url, settings, &contents, include_thinking).await?;
+    let mut resp = send_gemini_req(client, &url, settings, &contents, include_thinking, s).await?;
 
     if resp.status().as_u16() == 400 && include_thinking {
         let err_body = resp.text().await.unwrap_or_default();
@@ -557,16 +567,16 @@ async fn stream_gemini<F: FnMut(StreamEvent)>(
             || lower.contains("includethoughts")
         {
             include_thinking = false;
-            resp = send_gemini_req(client, &url, settings, &contents, include_thinking).await?;
+            resp = send_gemini_req(client, &url, settings, &contents, include_thinking, s).await?;
         } else {
-            return Err(map_http_err(400, &err_body));
+            return Err(map_http_err(400, &err_body, s));
         }
     }
 
     let status = resp.status().as_u16();
     if !(200..300).contains(&status) {
         let body = resp.text().await.unwrap_or_default();
-        return Err(map_http_err(status, &body));
+        return Err(map_http_err(status, &body, s));
     }
 
     let content_type = resp
@@ -577,12 +587,12 @@ async fn stream_gemini<F: FnMut(StreamEvent)>(
         .to_lowercase();
 
     if !settings.stream_responses || content_type.contains("application/json") {
-        let raw = resp.text().await.map_err(map_network_err)?;
+        let raw = resp.text().await.map_err(|e| map_network_err(e, s))?;
         parse_gemini_chunk(&raw, emit);
         return Ok(());
     }
 
-    consume_sse_lines(resp, |line| {
+    consume_sse_lines(resp, s, |line| {
         if let Some(data) = line.strip_prefix("data:") {
             let payload = data.trim();
             if !payload.is_empty() && payload != "[DONE]" {
@@ -600,6 +610,7 @@ async fn send_gemini_req(
     settings: &LlmSettings,
     contents: &[Value],
     include_thinking: bool,
+    s: &'static Strings,
 ) -> Result<reqwest::Response, String> {
     let provider = settings.active_provider();
     let mut gen_cfg = json!({"temperature": settings.temperature as f64});
@@ -642,17 +653,21 @@ async fn send_gemini_req(
     if !provider.api_key.trim().is_empty() {
         req = req.header("x-goog-api-key", provider.api_key.trim());
     }
-    req.send().await.map_err(map_network_err)
+    req.send().await.map_err(|e| map_network_err(e, s))
 }
 
-async fn consume_sse_lines<F>(resp: reqwest::Response, mut on_line: F) -> Result<(), String>
+async fn consume_sse_lines<F>(
+    resp: reqwest::Response,
+    s: &'static Strings,
+    mut on_line: F,
+) -> Result<(), String>
 where
     F: FnMut(&str) -> Result<bool, String>,
 {
     let mut stream = resp.bytes_stream();
     let mut buffer = String::new();
     while let Some(chunk_res) = stream.next().await {
-        let chunk = chunk_res.map_err(map_network_err)?;
+        let chunk = chunk_res.map_err(|e| map_network_err(e, s))?;
         buffer.push_str(&String::from_utf8_lossy(&chunk));
         while let Some(pos) = buffer.find('\n') {
             let line = buffer[..pos].trim().to_string();
@@ -714,17 +729,20 @@ pub fn parse_openai_sse_chunk<F: FnMut(StreamEvent)>(data: &str, emit: &mut F) {
     }
 }
 
-fn parse_openai_non_streaming<F: FnMut(StreamEvent)>(raw: &str, emit: &mut F) -> Result<(), String> {
-    let v: Value = serde_json::from_str(raw)
-        .map_err(|e| format!("回應格式解析失敗：{e}"))?;
+fn parse_openai_non_streaming<F: FnMut(StreamEvent)>(
+    raw: &str,
+    s: &'static Strings,
+    emit: &mut F,
+) -> Result<(), String> {
+    let v: Value = serde_json::from_str(raw).map_err(|e| s.err_parse_failed(&e.to_string()))?;
     let first = v
         .get("choices")
         .and_then(|c| c.as_array())
         .and_then(|arr| arr.first())
-        .ok_or_else(|| "伺服器未回傳任何回覆內容。".to_string())?;
+        .ok_or_else(|| s.err_empty_response.to_string())?;
     let msg = first
         .get("message")
-        .ok_or_else(|| "伺服器未回傳訊息內容。".to_string())?;
+        .ok_or_else(|| s.err_empty_message_content.to_string())?;
 
     let model = v.get("model").and_then(|x| x.as_str()).map(String::from);
     let finish_reason = first
@@ -759,10 +777,10 @@ fn parse_openai_non_streaming<F: FnMut(StreamEvent)>(raw: &str, emit: &mut F) ->
 
 fn parse_anthropic_non_streaming<F: FnMut(StreamEvent)>(
     raw: &str,
+    s: &'static Strings,
     emit: &mut F,
 ) -> Result<(), String> {
-    let v: Value = serde_json::from_str(raw)
-        .map_err(|e| format!("Anthropic 回應解析失敗：{e}"))?;
+    let v: Value = serde_json::from_str(raw).map_err(|e| s.err_parse_failed(&e.to_string()))?;
     let model = v.get("model").and_then(|x| x.as_str()).map(String::from);
     let finish_reason = v
         .get("stop_reason")
@@ -913,9 +931,9 @@ fn parse_openai_usage(u: &Value) -> Option<TokenUsage> {
     })
 }
 
-fn parse_openai_models(raw: &str) -> Result<Vec<String>, String> {
+fn parse_openai_models(raw: &str, s: &'static Strings) -> Result<Vec<String>, String> {
     let v: Value = serde_json::from_str(raw)
-        .map_err(|_| "無法解析模型清單格式，請確認伺服器支援 /models 端點。".to_string())?;
+        .map_err(|_| s.err_parse_models_failed.to_string())?;
     let mut ids: Vec<String> = v
         .get("data")
         .and_then(|d| d.as_array())
@@ -932,9 +950,9 @@ fn parse_openai_models(raw: &str) -> Result<Vec<String>, String> {
     Ok(ids)
 }
 
-fn parse_gemini_models(raw: &str) -> Result<Vec<String>, String> {
+fn parse_gemini_models(raw: &str, s: &'static Strings) -> Result<Vec<String>, String> {
     let v: Value = serde_json::from_str(raw)
-        .map_err(|_| "無法解析 Gemini 模型清單格式。".to_string())?;
+        .map_err(|_| s.err_parse_gemini_models_failed.to_string())?;
     let mut ids: Vec<String> = v
         .get("models")
         .and_then(|m| m.as_array())
@@ -965,16 +983,19 @@ fn parse_gemini_models(raw: &str) -> Result<Vec<String>, String> {
     Ok(ids)
 }
 
-fn validate_provider(provider: &crate::models::ProviderConfig) -> Result<(), String> {
+fn validate_provider(
+    provider: &crate::models::ProviderConfig,
+    s: &'static Strings,
+) -> Result<(), String> {
     let base = normalize_base_url(&provider.base_url);
     if base.is_empty() {
-        return Err("請先在設定中填寫 API Base URL。".to_string());
+        return Err(s.err_missing_base_url.to_string());
     }
     if provider.model.trim().is_empty() {
-        return Err("請先在設定中指定模型名稱。".to_string());
+        return Err(s.err_missing_model.to_string());
     }
     if provider.api_key.trim().is_empty() && !is_local_endpoint(&base) {
-        return Err(format!("尚未設定 {} 的 API Key，請按 Ctrl+, 開啟設定。", provider.name));
+        return Err(s.err_missing_provider_key(&provider.name));
     }
     Ok(())
 }
@@ -991,7 +1012,7 @@ fn as_u32(v: &Value) -> Option<u32> {
     v.as_u64().and_then(|x| u32::try_from(x).ok())
 }
 
-fn map_http_err(code: u16, raw: &str) -> String {
+fn map_http_err(code: u16, raw: &str, s: &'static Strings) -> String {
     let detail = serde_json::from_str::<Value>(raw)
         .ok()
         .and_then(|v| {
@@ -1002,28 +1023,16 @@ fn map_http_err(code: u16, raw: &str) -> String {
         })
         .filter(|s| !s.trim().is_empty());
 
-    let friendly = match code {
-        400 => "請求參數無效（HTTP 400）".to_string(),
-        401 => "API Key 無效或已過期（HTTP 401），請檢查設定".to_string(),
-        403 => "沒有存取此模型的權限（HTTP 403）".to_string(),
-        404 => "找不到 API 路徑或模型名稱（HTTP 404）".to_string(),
-        429 => "請求過於頻繁或額度不足（HTTP 429）".to_string(),
-        500..=599 => format!("模型伺服器暫時異常（HTTP {code}）"),
-        _ => format!("API 請求失敗（HTTP {code}）"),
-    };
-    match detail {
-        Some(d) => format!("{friendly}\n{d}"),
-        None => friendly,
-    }
+    s.http_error(code, detail.as_deref())
 }
 
-fn map_network_err(err: reqwest::Error) -> String {
+fn map_network_err(err: reqwest::Error, s: &'static Strings) -> String {
     if err.is_timeout() {
-        "連線逾時，模型回應時間過長或網路不穩定。".to_string()
+        s.err_timeout.to_string()
     } else if err.is_connect() {
-        "無法連線至伺服器，請確認網路、代理或本機服務已啟動。".to_string()
+        s.err_connect_failed.to_string()
     } else {
-        format!("網路連線錯誤：{err}")
+        s.err_network_generic(&err.to_string())
     }
 }
 

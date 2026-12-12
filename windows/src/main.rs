@@ -3,6 +3,7 @@
 mod app;
 mod client;
 mod endpoints;
+mod i18n;
 mod markdown;
 mod models;
 mod storage;

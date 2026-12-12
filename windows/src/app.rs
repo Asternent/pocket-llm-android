@@ -1,10 +1,11 @@
 use crate::client::{build_http_client, fetch_models, stream_chat, test_connection, StreamEvent, TokenUsage};
+use crate::i18n::{strings_for, Strings};
 use crate::markdown::{parse_inline, parse_markdown, InlineSpan, MarkdownBlock};
 use crate::models::{
     build_conversation_title, estimate_messages_tokens, estimate_tokens, format_compact_count,
-    format_duration, format_finish_reason, format_speed, mask_key, summarize_conversation,
-    ApiProtocol, ChatMessage, Conversation, ConversationStats, LlmSettings, MessageMetrics,
-    MessageRole, ProviderConfig, ThemeMode, ThinkingEffort,
+    format_duration, format_speed, mask_key, summarize_conversation, ApiProtocol, AppLanguage,
+    ChatMessage, Conversation, ConversationStats, LlmSettings, MessageMetrics, MessageRole,
+    ProviderConfig, ThemeMode, ThinkingEffort,
 };
 use crate::storage::LocalStore;
 use crate::theme::{
@@ -117,7 +118,8 @@ impl PocketLlmApp {
 
         let mut conversations = store.load_conversations();
         if conversations.is_empty() {
-            conversations.push(Conversation::new());
+            let s = strings_for(settings.language);
+            conversations.push(Conversation::new(s.new_chat));
         }
         let active_id = conversations[0].id.clone();
         let active_provider_id = settings.active_provider().id.clone();
@@ -206,7 +208,8 @@ impl PocketLlmApp {
             self.active_conversation_id = empty.id.clone();
             return;
         }
-        let fresh = Conversation::new();
+        let s = strings_for(self.settings.language);
+        let fresh = Conversation::new(s.new_chat);
         self.active_conversation_id = fresh.id.clone();
         self.conversations.insert(0, fresh);
         self.store.save_conversations(&self.conversations);
@@ -229,7 +232,8 @@ impl PocketLlmApp {
         }
         self.conversations.retain(|c| c.id != id);
         if self.conversations.is_empty() {
-            self.conversations.push(Conversation::new());
+            let s = strings_for(self.settings.language);
+            self.conversations.push(Conversation::new(s.new_chat));
         }
         if self.active_conversation_id == id {
             self.active_conversation_id = self.conversations[0].id.clone();
@@ -239,17 +243,18 @@ impl PocketLlmApp {
 
     fn clear_active_conversation(&mut self) {
         self.stop_streaming();
+        let s = strings_for(self.settings.language);
         if let Some(conv) = self
             .conversations
             .iter_mut()
             .find(|c| c.id == self.active_conversation_id)
         {
-            conv.title = "新對話".to_string();
+            conv.title = s.new_chat.to_string();
             conv.messages.clear();
             conv.updated_at_ms = chrono::Utc::now().timestamp_millis();
         }
         self.store.save_conversations(&self.conversations);
-        self.set_notice("已清空目前對話");
+        self.set_notice(s.notice_cleared_chat);
     }
 
     fn send_message(&mut self, ctx: &Context, override_prompt: Option<String>) {
@@ -468,19 +473,25 @@ impl PocketLlmApp {
                         result,
                     } => {
                         self.is_fetching_models = false;
+                        let lang = if self.show_settings {
+                            self.draft_settings.language
+                        } else {
+                            self.settings.language
+                        };
+                        let s = strings_for(lang);
                         match result {
                             Ok(models) => {
                                 if models.is_empty() {
                                     self.connection_status = Some(ConnectionStatus::Error(
-                                        "伺服器未回傳可用模型".to_string(),
+                                        s.err_no_models_returned.to_string(),
                                     ));
                                 } else {
                                     let count = models.len();
                                     self.cache_models(&provider_id, models);
-                                    self.connection_status = Some(ConnectionStatus::Success(
-                                        format!("已載入 {count} 個可用模型"),
-                                    ));
-                                    self.set_notice(format!("已載入 {count} 個可用模型"));
+                                    let msg = s.loaded_models(count);
+                                    self.connection_status =
+                                        Some(ConnectionStatus::Success(msg.clone()));
+                                    self.set_notice(msg);
                                 }
                             }
                             Err(err) => {
@@ -530,6 +541,7 @@ impl PocketLlmApp {
             return;
         };
 
+        let s = strings_for(stream.settings_snapshot.language);
         let is_empty = conv.messages[pos].content.is_empty() && conv.messages[pos].reasoning.is_empty();
 
         if let Some(err) = err_text {
@@ -539,7 +551,7 @@ impl PocketLlmApp {
             } else {
                 conv.messages[pos]
                     .content
-                    .push_str(&format!("\n\n[中斷：{err}]"));
+                    .push_str(&format!("\n\n[{}: {err}]", s.err_interrupted_prefix));
                 conv.messages[pos].metrics = Some(build_metrics(
                     &stream,
                     &conv.messages[pos],
@@ -551,7 +563,7 @@ impl PocketLlmApp {
         } else if override_reason.as_deref() == Some("cancelled") && is_empty {
             conv.messages.remove(pos);
         } else if is_empty {
-            conv.messages[pos].content = "模型未回傳任何文字內容。".to_string();
+            conv.messages[pos].content = s.err_empty_response.to_string();
             conv.messages[pos].is_error = true;
         } else {
             conv.messages[pos].metrics = Some(build_metrics(
@@ -694,7 +706,7 @@ impl PocketLlmApp {
         }
     }
 
-    fn render_sidebar(&mut self, ctx: &Context, c: TermColors) {
+    fn render_sidebar(&mut self, ctx: &Context, c: TermColors, s: &'static Strings) {
         egui::SidePanel::left("sessions_sidebar")
             .resizable(false)
             .exact_width(256.0)
@@ -729,7 +741,7 @@ impl PocketLlmApp {
                     });
                 hairline_h(ui, c);
 
-                // + 新對話
+                // + New chat
                 let (new_rect, new_resp) = ui.allocate_exact_size(
                     Vec2::new(ui.available_width(), 40.0),
                     Sense::click(),
@@ -740,7 +752,7 @@ impl PocketLlmApp {
                 ui.painter().text(
                     Pos2::new(new_rect.left() + 14.0, new_rect.center().y),
                     egui::Align2::LEFT_CENTER,
-                    "+  新對話",
+                    format!("+  {}", s.new_chat),
                     font_body(),
                     c.accent,
                 );
@@ -798,7 +810,8 @@ impl PocketLlmApp {
                                 row_rect.right() - 12.0
                             };
 
-                            let title_text = truncate_chars(&conv.title, 18);
+                            let conv_title = s.display_title(&conv.title, conv.messages.is_empty());
+                            let title_text = truncate_chars(conv_title, 20);
                             ui.painter().text(
                                 Pos2::new(row_rect.left() + 14.0, row_rect.top() + 16.0),
                                 egui::Align2::LEFT_CENTER,
@@ -814,7 +827,10 @@ impl PocketLlmApp {
                                     format!("  Σ {est}{}", format_compact_count(st.total_tokens))
                                 })
                                 .unwrap_or_default();
-                            let meta = format!("{ts}  {}則{tok_suffix}", conv.messages.len());
+                            let meta = format!(
+                                "{ts}  {}{tok_suffix}",
+                                s.messages_count(conv.messages.len())
+                            );
                             ui.painter().text(
                                 Pos2::new(row_rect.left() + 14.0, row_rect.top() + 34.0),
                                 egui::Align2::LEFT_CENTER,
@@ -885,7 +901,7 @@ impl PocketLlmApp {
                 ui.painter().text(
                     Pos2::new(cfg_rect.left() + 14.0, cfg_rect.center().y),
                     egui::Align2::LEFT_CENTER,
-                    "⚙  供應商與設定",
+                    format!("⚙  {}", s.provider_and_settings),
                     font_small(),
                     cfg_col,
                 );
@@ -906,12 +922,12 @@ impl PocketLlmApp {
             });
     }
 
-    fn render_chat_main(&mut self, ctx: &Context, c: TermColors) {
+    fn render_chat_main(&mut self, ctx: &Context, c: TermColors, s: &'static Strings) {
         let active_conv = self.active_conversation().cloned();
         let title = active_conv
             .as_ref()
-            .map(|x| x.title.clone())
-            .unwrap_or_else(|| "新對話".to_string());
+            .map(|x| s.display_title(&x.title, x.messages.is_empty()).to_string())
+            .unwrap_or_else(|| s.new_chat.to_string());
         let messages = active_conv
             .as_ref()
             .map(|x| x.messages.clone())
@@ -932,7 +948,11 @@ impl PocketLlmApp {
                         ui.horizontal(|ui| {
                             if term_text_action(
                                 ui,
-                                if self.show_sidebar { "收合" } else { "側欄" },
+                                if self.show_sidebar {
+                                    s.collapse_sidebar
+                                } else {
+                                    s.show_sidebar
+                                },
                                 c.dim,
                                 true,
                                 c,
@@ -950,19 +970,21 @@ impl PocketLlmApp {
                             );
 
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                if term_text_action(ui, "設定", c.dim, true, c).clicked() {
+                                if term_text_action(ui, s.settings, c.dim, true, c).clicked() {
                                     self.open_settings();
                                 }
-                                if term_text_action(ui, "+ 新對話", c.accent, true, c).clicked() {
+                                if term_text_action(ui, s.plus_new_chat, c.accent, true, c)
+                                    .clicked()
+                                {
                                     self.start_new_conversation();
                                 }
                                 if !messages.is_empty()
-                                    && term_text_action(ui, "清空", c.dim, true, c).clicked()
+                                    && term_text_action(ui, s.clear, c.dim, true, c).clicked()
                                 {
                                     self.modal = ModalState::ConfirmClear;
                                 }
                                 if session_stats.is_some()
-                                    && term_text_action(ui, "統計", c.dim, true, c).clicked()
+                                    && term_text_action(ui, s.stats, c.dim, true, c).clicked()
                                 {
                                     self.modal = ModalState::SessionStats;
                                 }
@@ -988,11 +1010,11 @@ impl PocketLlmApp {
                     ui.horizontal(|ui| {
                         let is_err = messages.last().map(|m| m.is_error).unwrap_or(false);
                         let (mode_lbl, mode_bg, mode_fg) = if is_streaming {
-                            ("生成中", c.accent, c.on_accent)
+                            (s.mode_streaming, c.accent, c.on_accent)
                         } else if is_err {
-                            ("錯誤", c.danger, c.bg)
+                            (s.mode_error, c.danger, c.bg)
                         } else {
-                            ("就緒", c.raised, c.text)
+                            (s.mode_idle, c.raised, c.text)
                         };
 
                         Frame::none()
@@ -1010,7 +1032,7 @@ impl PocketLlmApp {
                             "{}/{} ▾",
                             provider.name,
                             if provider.model.trim().is_empty() {
-                                "未設定模型"
+                                s.unset_model
                             } else {
                                 provider.model.trim()
                             }
@@ -1033,9 +1055,13 @@ impl PocketLlmApp {
                         let think_resp = ui
                             .add(
                                 egui::Label::new(
-                                    RichText::new(format!("思考:{}", effort.short_label()))
-                                        .font(font_tiny())
-                                        .color(think_col),
+                                    RichText::new(format!(
+                                        "{}:{}",
+                                        s.thinking_prefix,
+                                        s.thinking_short_label(effort)
+                                    ))
+                                    .font(font_tiny())
+                                    .color(think_col),
                                 )
                                 .sense(Sense::click()),
                             )
@@ -1057,8 +1083,8 @@ impl PocketLlmApp {
                                     ui.add_space(8.0);
                                     let live_spd = self.compute_live_speed(stream, &messages);
                                     let spd_txt = live_spd
-                                        .map(|s| format_speed(s, true))
-                                        .unwrap_or_else(|| "等待首字".to_string());
+                                        .map(|sp| format_speed(sp, true))
+                                        .unwrap_or_else(|| s.waiting_first_token.to_string());
                                     ui.label(
                                         RichText::new(spd_txt)
                                             .font(font_tiny())
@@ -1104,9 +1130,9 @@ impl PocketLlmApp {
                                     "t={:.1}  {}",
                                     self.settings.temperature,
                                     if self.settings.stream_responses {
-                                        "串流"
+                                        s.mode_stream
                                     } else {
-                                        "單次"
+                                        s.mode_once
                                     }
                                 ))
                                 .font(font_tiny())
@@ -1137,11 +1163,11 @@ impl PocketLlmApp {
                                     );
                                     ui.add_space(8.0);
 
-                                    let input_w = (max_w - 110.0).max(160.0);
+                                    let input_w = (max_w - 118.0).max(160.0);
                                     let hint = if is_streaming {
-                                        "等待回應完成…（Esc 停止）"
+                                        s.input_streaming_placeholder
                                     } else {
-                                        "輸入訊息（Enter 送出，Shift+Enter 換行）"
+                                        s.input_placeholder
                                     };
 
                                     // Intercept plain Enter before TextEdit consumes it
@@ -1176,13 +1202,14 @@ impl PocketLlmApp {
 
                                     ui.add_space(8.0);
                                     if is_streaming {
-                                        if term_button(ui, "■ 停止", false, true, 76.0, c).clicked()
+                                        if term_button(ui, s.stop_btn, false, true, 84.0, c)
+                                            .clicked()
                                         {
                                             stop_triggered = true;
                                         }
                                     } else {
                                         let can_send = !self.input_text.trim().is_empty();
-                                        if term_button(ui, "↵ 送出", true, can_send, 76.0, c)
+                                        if term_button(ui, s.send_btn, true, can_send, 84.0, c)
                                             .clicked()
                                         {
                                             send_triggered = true;
@@ -1219,18 +1246,19 @@ impl PocketLlmApp {
                             self.render_boot_screen(
                                 ui,
                                 c,
+                                s,
                                 &mut switch_provider_id,
                                 &mut open_settings_clicked,
                                 &mut starter_prompt,
                             );
                         });
                 } else {
-                    let live_snap = self.active_stream.as_ref().map(|s| {
-                        let elapsed = s.started_at.elapsed().as_millis() as u64;
-                        let spd = self.compute_live_speed(s, &messages);
+                    let live_snap = self.active_stream.as_ref().map(|st| {
+                        let elapsed = st.started_at.elapsed().as_millis() as u64;
+                        let spd = self.compute_live_speed(st, &messages);
                         let est_out = messages
                             .iter()
-                            .find(|m| m.id == s.message_id)
+                            .find(|m| m.id == st.message_id)
                             .map(|m| estimate_tokens(&m.content) + estimate_tokens(&m.reasoning))
                             .unwrap_or(0);
                         (elapsed, spd, est_out)
@@ -1268,6 +1296,7 @@ impl PocketLlmApp {
                                             is_last && !is_streaming,
                                             if streaming_this { live_snap } else { None },
                                             c,
+                                            s,
                                             &mut copy_text_req,
                                             &mut regenerate_clicked,
                                         );
@@ -1308,7 +1337,7 @@ impl PocketLlmApp {
                     self.settings.active_provider_id = pid;
                     self.store.save_settings(&self.settings);
                     let p = self.settings.active_provider();
-                    self.set_notice(format!("已切換：{} / {}", p.name, p.model));
+                    self.set_notice(s.switched_notice(&p.name, &p.model));
                 }
                 if open_settings_clicked {
                     self.open_settings();
@@ -1318,7 +1347,7 @@ impl PocketLlmApp {
                 }
                 if let Some(text) = copy_text_req {
                     ctx.copy_text(text);
-                    self.set_notice("已複製到剪貼簿");
+                    self.set_notice(s.copied_to_clipboard);
                 }
                 if regenerate_clicked {
                     self.regenerate_last(ctx);
@@ -1330,6 +1359,7 @@ impl PocketLlmApp {
         &self,
         ui: &mut Ui,
         c: TermColors,
+        s: &'static Strings,
         switch_provider: &mut Option<String>,
         open_settings: &mut bool,
         starter: &mut Option<String>,
@@ -1344,16 +1374,16 @@ impl PocketLlmApp {
             .trim_start_matches("https://")
             .trim_start_matches("http://");
         let endpoint_display = if endpoint.is_empty() {
-            "未設定"
+            s.unset
         } else {
             endpoint
         };
         let key_display = if !provider.api_key.trim().is_empty() {
             mask_key(&provider.api_key)
         } else if is_local {
-            "不需要（本機）".to_string()
+            s.not_required_local.to_string()
         } else {
-            "未設定".to_string()
+            s.unset.to_string()
         };
 
         Frame::none()
@@ -1372,7 +1402,7 @@ impl PocketLlmApp {
                 );
                 ui.add_space(2.0);
                 ui.label(
-                    RichText::new("多供應商原生終端 LLM 聊天客戶端")
+                    RichText::new(s.app_subtitle)
                         .font(font_small())
                         .color(c.dim),
                 );
@@ -1381,7 +1411,7 @@ impl PocketLlmApp {
                 config_kv_line(
                     ui,
                     "provider",
-                    &format!("{} ({})", provider.name, provider.protocol.label()),
+                    &format!("{} ({})", provider.name, s.protocol_label(provider.protocol)),
                     false,
                     c,
                 );
@@ -1396,7 +1426,7 @@ impl PocketLlmApp {
                     ui,
                     "model",
                     if provider.model.trim().is_empty() {
-                        "未設定"
+                        s.unset
                     } else {
                         provider.model.trim()
                     },
@@ -1414,9 +1444,9 @@ impl PocketLlmApp {
                     ui,
                     "stream",
                     if self.settings.stream_responses {
-                        "開啟"
+                        s.on
                     } else {
-                        "關閉"
+                        s.off
                     },
                     false,
                     c,
@@ -1431,14 +1461,14 @@ impl PocketLlmApp {
                 config_kv_line(
                     ui,
                     "thinking",
-                    self.settings.thinking_effort.label(),
+                    s.thinking_label(self.settings.thinking_effort),
                     false,
                     c,
                 );
 
                 if self.settings.providers.len() > 1 {
                     ui.add_space(18.0);
-                    ui.label(RichText::new("# 供應商").font(font_small()).color(c.dim));
+                    ui.label(RichText::new(s.section_providers).font(font_small()).color(c.dim));
                     ui.add_space(8.0);
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
@@ -1460,27 +1490,21 @@ impl PocketLlmApp {
                     ui.horizontal_wrapped(|ui| {
                         ui.label(RichText::new("! ").font(font_small()).color(c.danger));
                         ui.label(
-                            RichText::new(format!(
-                                "{} 尚未完成連線設定。填入 API Key，或切換成已設定的供應商／本機 Ollama（localhost:11434）即可開始。",
-                                provider.name
-                            ))
-                            .font(font_small())
-                            .color(c.text),
+                            RichText::new(s.provider_setup_warning(&provider.name))
+                                .font(font_small())
+                                .color(c.text),
                         );
                     });
                     ui.add_space(14.0);
-                    if term_button(ui, "設定連線 (Ctrl+,)", true, true, 160.0, c).clicked() {
+                    if term_button(ui, s.configure_connection_shortcut, true, true, 210.0, c)
+                        .clicked()
+                    {
                         *open_settings = true;
                     }
                 } else {
-                    ui.label(RichText::new("# 試試看").font(font_small()).color(c.dim));
+                    ui.label(RichText::new(s.section_try_asking).font(font_small()).color(c.dim));
                     ui.add_space(6.0);
-                    let starters = [
-                        "用簡單例子解釋 Rust 的所有權與借用檢查",
-                        "把一段工作進度更新改寫得更精簡專業",
-                        "比較 REST 與 GraphQL 各自適合的場景",
-                    ];
-                    for prompt in starters {
+                    for prompt in s.starters {
                         let resp = ui
                             .horizontal(|ui| {
                                 ui.label(RichText::new("$ ").font(font_body()).color(c.accent));
@@ -1504,11 +1528,9 @@ impl PocketLlmApp {
                 hairline_h(ui, c);
                 ui.add_space(10.0);
                 ui.label(
-                    RichText::new(
-                        "Enter 送出   Shift+Enter 換行   Ctrl+N 新對話   Ctrl+K 模型   Ctrl+T 思考   Ctrl+, 設定   Esc 停止",
-                    )
-                    .font(font_tiny())
-                    .color(c.faint),
+                    RichText::new(s.shortcuts_legend)
+                        .font(font_tiny())
+                        .color(c.faint),
                 );
             });
     }
@@ -1522,6 +1544,7 @@ impl PocketLlmApp {
         can_regenerate: bool,
         live_snap: Option<(u64, Option<f32>, u32)>,
         c: TermColors,
+        s: &'static Strings,
         copy_out: &mut Option<String>,
         regen_out: &mut bool,
     ) {
@@ -1538,7 +1561,7 @@ impl PocketLlmApp {
                         });
                     });
                     ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
-                        if term_text_action(ui, "複製", c.faint, true, c).clicked() {
+                        if term_text_action(ui, s.copy, c.faint, true, c).clicked() {
                             *copy_out = Some(msg.content.clone());
                         }
                     });
@@ -1565,14 +1588,14 @@ impl PocketLlmApp {
                         if !msg.reasoning.trim().is_empty() {
                             let expanded = self.expanded_reasoning.contains(&msg.id);
                             let label = format!(
-                                "{} {}  {} 字",
+                                "{} {}  {}",
                                 if expanded { "▾" } else { "▸" },
                                 if is_streaming && msg.content.is_empty() {
-                                    "思考中"
+                                    s.thinking_in_progress
                                 } else {
-                                    "思考過程"
+                                    s.thinking_process
                                 },
-                                msg.reasoning.chars().count()
+                                s.chars_count(msg.reasoning.chars().count())
                             );
                             if ui
                                 .add(
@@ -1624,9 +1647,9 @@ impl PocketLlmApp {
                                 ui.add_space(8.0);
                                 ui.label(
                                     RichText::new(if msg.reasoning.is_empty() {
-                                        "等待回應"
+                                        s.waiting_response
                                     } else {
-                                        "思考中"
+                                        s.thinking_in_progress
                                     })
                                     .font(font_small())
                                     .color(c.dim),
@@ -1643,7 +1666,7 @@ impl PocketLlmApp {
                                 }
                             });
                         } else {
-                            render_markdown(ui, &msg.content, c, copy_out);
+                            render_markdown(ui, &msg.content, c, s, copy_out);
                             if is_streaming {
                                 ui.add_space(6.0);
                                 ui.horizontal(|ui| {
@@ -1652,8 +1675,8 @@ impl PocketLlmApp {
                                         if self.settings.show_metrics {
                                             ui.add_space(10.0);
                                             let mut parts = Vec::new();
-                                            if let Some(s) = spd {
-                                                parts.push(format_speed(s, true));
+                                            if let Some(sp) = spd {
+                                                parts.push(format_speed(sp, true));
                                             }
                                             if est_out > 0 {
                                                 parts.push(format!("~{est_out}t"));
@@ -1674,7 +1697,7 @@ impl PocketLlmApp {
                         if !is_streaming && self.settings.show_metrics && !msg.is_error {
                             if let Some(metrics) = &msg.metrics {
                                 ui.add_space(8.0);
-                                self.render_message_metrics(ui, &msg.id, metrics, c);
+                                self.render_message_metrics(ui, &msg.id, metrics, c, s);
                             }
                         }
 
@@ -1683,12 +1706,12 @@ impl PocketLlmApp {
                             ui.add_space(4.0);
                             ui.horizontal(|ui| {
                                 if !msg.content.trim().is_empty() && !msg.is_error {
-                                    if term_text_action(ui, "複製", c.dim, true, c).clicked() {
+                                    if term_text_action(ui, s.copy, c.dim, true, c).clicked() {
                                         *copy_out = Some(msg.content.clone());
                                     }
                                 }
                                 if can_regenerate {
-                                    let lbl = if msg.is_error { "重試" } else { "重新生成" };
+                                    let lbl = if msg.is_error { s.retry } else { s.regenerate };
                                     let col = if msg.is_error { c.accent } else { c.dim };
                                     if term_text_action(ui, lbl, col, true, c).clicked() {
                                         *regen_out = true;
@@ -1728,6 +1751,7 @@ impl PocketLlmApp {
         msg_id: &str,
         metrics: &MessageMetrics,
         c: TermColors,
+        s: &'static Strings,
     ) {
         let expanded = self.expanded_metrics.contains(msg_id);
         let est = if metrics.is_estimated { "~" } else { "" };
@@ -1747,7 +1771,7 @@ impl PocketLlmApp {
             summary.push(tok_pair.join(" "));
         }
         if let Some(ttft) = metrics.ttft_ms {
-            summary.push(format!("首字 {}", format_duration(ttft)));
+            summary.push(format!("{} {}", s.ttft_label, format_duration(ttft)));
         } else {
             summary.push(format_duration(metrics.duration_ms));
         }
@@ -1788,13 +1812,17 @@ impl PocketLlmApp {
                     ]
                     .into_iter()
                     .flatten()
-                    .filter(|s| !s.is_empty())
+                    .filter(|x| !x.is_empty())
                     .collect();
                     if !model_label.is_empty() {
                         metric_detail_row(ui, "model", &model_label.join(" / "), c);
                     }
                     if let Some(spd) = metrics.tokens_per_second {
-                        let note = if metrics.is_estimated { "（估算）" } else { "" };
+                        let note = if metrics.is_estimated {
+                            s.estimated_note
+                        } else {
+                            ""
+                        };
                         metric_detail_row(
                             ui,
                             "speed",
@@ -1804,9 +1832,13 @@ impl PocketLlmApp {
                     }
                     let mut lat = Vec::new();
                     if let Some(ttft) = metrics.ttft_ms {
-                        lat.push(format!("首字 {}", format_duration(ttft)));
+                        lat.push(format!("{} {}", s.ttft_label, format_duration(ttft)));
                     }
-                    lat.push(format!("總計 {}", format_duration(metrics.duration_ms)));
+                    lat.push(format!(
+                        "{} {}",
+                        s.total_label,
+                        format_duration(metrics.duration_ms)
+                    ));
                     metric_detail_row(ui, "latency", &lat.join("   "), c);
 
                     let mut toks = Vec::new();
@@ -1825,7 +1857,7 @@ impl PocketLlmApp {
 
                     let mut extra = Vec::new();
                     if let Some(eff) = metrics.thinking_effort {
-                        extra.push(format!("思考 {}", eff.label()));
+                        extra.push(format!("{} {}", s.thinking_prefix, s.thinking_label(eff)));
                     }
                     if let Some(cache) = metrics.cached_tokens {
                         if cache > 0 {
@@ -1842,12 +1874,7 @@ impl PocketLlmApp {
                     }
                     if let Some(reason) = &metrics.finish_reason {
                         if !reason.is_empty() {
-                            metric_detail_row(
-                                ui,
-                                "finish",
-                                &format_finish_reason(Some(reason)),
-                                c,
-                            );
+                            metric_detail_row(ui, "finish", &s.finish_reason(Some(reason)), c);
                         }
                     }
                 });
@@ -1873,7 +1900,7 @@ impl PocketLlmApp {
         Some(out as f32 * 1000.0 / gen_ms)
     }
 
-    fn render_settings_pane(&mut self, ctx: &Context, c: TermColors) {
+    fn render_settings_pane(&mut self, ctx: &Context, c: TermColors, s: &'static Strings) {
         let mut save_clicked = false;
         let mut test_clicked = false;
         let mut fetch_clicked = false;
@@ -1888,7 +1915,7 @@ impl PocketLlmApp {
                     .inner_margin(Margin::symmetric(14.0, 9.0))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            if term_text_action(ui, "← 返回", c.dim, true, c).clicked() {
+                            if term_text_action(ui, s.back_btn, c.dim, true, c).clicked() {
                                 back_clicked = true;
                             }
                             ui.add_space(10.0);
@@ -1896,7 +1923,7 @@ impl PocketLlmApp {
                             ui.label(RichText::new("config").font(font_title()).color(c.text));
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 ui.label(
-                                    RichText::new("Esc 返回").font(font_tiny()).color(c.faint),
+                                    RichText::new(s.esc_back).font(font_tiny()).color(c.faint),
                                 );
                             });
                         });
@@ -1933,16 +1960,22 @@ impl PocketLlmApp {
                     .inner_margin(Margin::symmetric(24.0, 10.0))
                     .show(ui, |ui| {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if term_button(ui, "儲存並啟用", true, can_save, 132.0, c).clicked() {
+                            if term_button(ui, s.save_and_enable, true, can_save, 156.0, c)
+                                .clicked()
+                            {
                                 save_clicked = true;
                             }
                             ui.add_space(10.0);
                             let test_lbl = if self.is_testing_connection {
-                                format!("{} 測試中", ascii_spinner_char(ui.input(|i| i.time)))
+                                format!(
+                                    "{} {}",
+                                    ascii_spinner_char(ui.input(|i| i.time)),
+                                    s.testing
+                                )
                             } else {
-                                "測試連線".to_string()
+                                s.test_connection.to_string()
                             };
-                            if term_button(ui, &test_lbl, false, can_test, 118.0, c).clicked() {
+                            if term_button(ui, &test_lbl, false, can_test, 146.0, c).clicked() {
                                 test_clicked = true;
                             }
                         });
@@ -1970,21 +2003,21 @@ impl PocketLlmApp {
                             .show(ui, |ui| {
                                 ui.set_width(col_w);
 
-                                // # 供應商
+                                // # Providers
                                 ui.horizontal(|ui| {
                                     ui.label(
-                                        RichText::new("# 供應商（點選切換與編輯）")
+                                        RichText::new(s.section_providers_edit)
                                             .font(font_small())
                                             .color(c.dim),
                                     );
                                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                        if term_text_action(ui, "+ 新增", c.accent, true, c)
+                                        if term_text_action(ui, s.add_provider, c.accent, true, c)
                                             .clicked()
                                         {
                                             let next_n = self.draft_settings.providers.len() + 1;
                                             let new_p = ProviderConfig {
                                                 id: Uuid::new_v4().to_string(),
-                                                name: format!("自訂 {next_n}"),
+                                                name: s.custom_provider_indexed(next_n),
                                                 protocol: ApiProtocol::OpenAiCompat,
                                                 base_url: String::new(),
                                                 api_key: String::new(),
@@ -2039,9 +2072,8 @@ impl PocketLlmApp {
 
                                 ui.horizontal(|ui| {
                                     ui.label(
-                                        RichText::new(format!(
-                                            "# 連線（{}）",
-                                            self.draft_settings.providers[idx].name
+                                        RichText::new(s.connection_section(
+                                            &self.draft_settings.providers[idx].name,
                                         ))
                                         .font(font_small())
                                         .color(c.dim),
@@ -2050,8 +2082,10 @@ impl PocketLlmApp {
                                         ui.with_layout(
                                             Layout::right_to_left(Align::Center),
                                             |ui| {
-                                                if term_text_action(ui, "刪除", c.danger, true, c)
-                                                    .clicked()
+                                                if term_text_action(
+                                                    ui, s.delete, c.danger, true, c,
+                                                )
+                                                .clicked()
                                                 {
                                                     delete_current = true;
                                                 }
@@ -2077,7 +2111,7 @@ impl PocketLlmApp {
                                     ui,
                                     "name",
                                     &mut self.draft_settings.providers[idx].name,
-                                    "例如：OpenAI / 公司 vLLM",
+                                    s.provider_name_placeholder,
                                     false,
                                     c,
                                 );
@@ -2089,8 +2123,13 @@ impl PocketLlmApp {
                                 ui.horizontal_wrapped(|ui| {
                                     ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
                                     for proto in ApiProtocol::ALL {
-                                        if term_token(ui, proto.label(), editing_proto == proto, c)
-                                            .clicked()
+                                        if term_token(
+                                            ui,
+                                            s.protocol_label(proto),
+                                            editing_proto == proto,
+                                            c,
+                                        )
+                                        .clicked()
                                         {
                                             let p = &mut self.draft_settings.providers[idx];
                                             p.protocol = proto;
@@ -2156,7 +2195,7 @@ impl PocketLlmApp {
                                 ui.horizontal(|ui| {
                                     ui.label(
                                         RichText::new(if local {
-                                            "api key（本機可留空）"
+                                            s.api_key_local_label
                                         } else {
                                             "api key"
                                         })
@@ -2166,7 +2205,7 @@ impl PocketLlmApp {
                                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                         if term_text_action(
                                             ui,
-                                            if self.show_api_key { "隱藏" } else { "顯示" },
+                                            if self.show_api_key { s.hide } else { s.show },
                                             c.dim,
                                             true,
                                             c,
@@ -2190,7 +2229,7 @@ impl PocketLlmApp {
                                 }
                                 ui.add_space(12.0);
 
-                                // model + [載入]
+                                // model + [Load models]
                                 ui.horizontal(|ui| {
                                     ui.label(
                                         RichText::new("model").font(font_tiny()).color(c.dim),
@@ -2198,11 +2237,12 @@ impl PocketLlmApp {
                                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                         let load_lbl = if self.is_fetching_models {
                                             format!(
-                                                "{} 載入中",
-                                                ascii_spinner_char(ui.input(|i| i.time))
+                                                "{} {}",
+                                                ascii_spinner_char(ui.input(|i| i.time)),
+                                                s.loading
                                             )
                                         } else {
-                                            "載入模型".to_string()
+                                            s.load_models.to_string()
                                         };
                                         let can_load = !self.is_fetching_models
                                             && !self.draft_settings.providers[idx]
@@ -2243,7 +2283,7 @@ impl PocketLlmApp {
                                 if !discovered.is_empty() {
                                     ui.add_space(10.0);
                                     ui.label(
-                                        RichText::new(format!("可用模型（{}）", discovered.len()))
+                                        RichText::new(s.available_models_count(discovered.len()))
                                             .font(font_tiny())
                                             .color(c.dim),
                                     );
@@ -2287,12 +2327,16 @@ impl PocketLlmApp {
                                 hairline_h(ui, c);
                                 ui.add_space(18.0);
 
-                                // # 生成
-                                ui.label(RichText::new("# 生成").font(font_small()).color(c.dim));
+                                // # Generation
+                                ui.label(
+                                    RichText::new(s.section_generation)
+                                        .font(font_small())
+                                        .color(c.dim),
+                                );
                                 ui.add_space(10.0);
 
                                 ui.label(
-                                    RichText::new("system prompt（選填）")
+                                    RichText::new(s.system_prompt_label)
                                         .font(font_tiny())
                                         .color(c.dim),
                                 );
@@ -2311,7 +2355,7 @@ impl PocketLlmApp {
                                             .font(font_body())
                                             .text_color(c.text)
                                             .hint_text(
-                                                RichText::new("例如：請用繁體中文簡潔回答。")
+                                                RichText::new(s.system_prompt_placeholder)
                                                     .color(c.faint),
                                             )
                                             .frame(false)
@@ -2322,11 +2366,11 @@ impl PocketLlmApp {
                                 ui.add_space(14.0);
                                 let t_val = self.draft_settings.temperature;
                                 let hint = if t_val <= 0.3 {
-                                    "精準"
+                                    s.temp_precise
                                 } else if t_val <= 0.9 {
-                                    "均衡"
+                                    s.temp_balanced
                                 } else {
-                                    "發散"
+                                    s.temp_creative
                                 };
                                 ui.horizontal(|ui| {
                                     ui.label(RichText::new("temp").font(font_tiny()).color(c.dim));
@@ -2366,7 +2410,7 @@ impl PocketLlmApp {
 
                                 ui.add_space(14.0);
                                 ui.label(
-                                    RichText::new("thinking（思考深度）")
+                                    RichText::new(s.thinking_depth_label)
                                         .font(font_tiny())
                                         .color(c.dim),
                                 );
@@ -2376,7 +2420,7 @@ impl PocketLlmApp {
                                     for effort in ThinkingEffort::ALL {
                                         if term_token(
                                             ui,
-                                            effort.label(),
+                                            s.thinking_label(effort),
                                             self.draft_settings.thinking_effort == effort,
                                             c,
                                         )
@@ -2390,9 +2434,10 @@ impl PocketLlmApp {
                                 ui.label(
                                     RichText::new(format!(
                                         "→ {}",
-                                        self.draft_settings
-                                            .thinking_effort
-                                            .protocol_hint(editing_proto)
+                                        s.protocol_hint(
+                                            self.draft_settings.thinking_effort,
+                                            editing_proto
+                                        )
                                     ))
                                     .font(font_tiny())
                                     .color(c.faint),
@@ -2402,38 +2447,69 @@ impl PocketLlmApp {
                                 toggle_row(
                                     ui,
                                     "stream",
-                                    "邊生成邊顯示輸出",
+                                    s.stream_desc,
                                     &mut self.draft_settings.stream_responses,
                                     c,
+                                    s,
                                 );
                                 ui.add_space(10.0);
                                 toggle_row(
                                     ui,
                                     "metrics",
-                                    "顯示速度、首字延遲與 Token 消耗",
+                                    s.metrics_desc,
                                     &mut self.draft_settings.show_metrics,
                                     c,
+                                    s,
                                 );
 
                                 ui.add_space(20.0);
                                 hairline_h(ui, c);
                                 ui.add_space(16.0);
 
-                                // # 外觀
-                                ui.label(RichText::new("# 外觀").font(font_small()).color(c.dim));
+                                // # Appearance
+                                ui.label(
+                                    RichText::new(s.section_appearance)
+                                        .font(font_small())
+                                        .color(c.dim),
+                                );
                                 ui.add_space(8.0);
                                 ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
                                     for mode in ThemeMode::ALL {
                                         if term_token(
                                             ui,
-                                            mode.label(),
+                                            s.theme_label(mode),
                                             self.draft_settings.theme_mode == mode,
                                             c,
                                         )
                                         .clicked()
                                         {
                                             self.draft_settings.theme_mode = mode;
+                                        }
+                                    }
+                                });
+
+                                ui.add_space(18.0);
+
+                                // # Language
+                                ui.label(
+                                    RichText::new(s.section_language)
+                                        .font(font_small())
+                                        .color(c.dim),
+                                );
+                                ui.add_space(8.0);
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
+                                    for lang in AppLanguage::ALL {
+                                        if term_token(
+                                            ui,
+                                            s.language_label(lang),
+                                            self.draft_settings.language == lang,
+                                            c,
+                                        )
+                                        .clicked()
+                                        {
+                                            self.draft_settings.language = lang;
                                         }
                                     }
                                 });
@@ -2457,10 +2533,11 @@ impl PocketLlmApp {
         if save_clicked {
             let mut cleaned = self.draft_settings.clone();
             cleaned.active_provider_id = self.draft_selected_provider_id.clone();
+            let saved_strings = strings_for(cleaned.language);
             for p in &mut cleaned.providers {
                 p.name = p.name.trim().to_string();
                 if p.name.is_empty() {
-                    p.name = "自訂供應商".to_string();
+                    p.name = saved_strings.custom_provider_default.to_string();
                 }
                 p.base_url = p.base_url.trim().to_string();
                 p.api_key = p.api_key.trim().to_string();
@@ -2477,19 +2554,20 @@ impl PocketLlmApp {
             self.settings = cleaned;
             self.store.save_settings(&self.settings);
             self.show_settings = false;
-            self.set_notice(format!("設定已儲存（{active_name}）"));
+            self.set_notice(saved_strings.saved_settings_notice(&active_name));
         }
     }
 
-    fn render_modals(&mut self, ctx: &Context, c: TermColors) {
+    fn render_modals(&mut self, ctx: &Context, c: TermColors, s: &'static Strings) {
         if let Some(del_id) = self.pending_delete_id.clone() {
-            let title = self
+            let (raw_title, is_empty) = self
                 .conversations
                 .iter()
                 .find(|x| x.id == del_id)
-                .map(|x| x.title.clone())
-                .unwrap_or_default();
-            egui::Window::new("刪除對話？")
+                .map(|x| (x.title.clone(), x.messages.is_empty()))
+                .unwrap_or_else(|| (String::new(), true));
+            let title = s.display_title(&raw_title, is_empty).to_string();
+            egui::Window::new("delete_conversation_modal")
                 .title_bar(false)
                 .collapsible(false)
                 .resizable(false)
@@ -2503,20 +2581,24 @@ impl PocketLlmApp {
                         .inner_margin(Margin::same(18.0)),
                 )
                 .show(ctx, |ui| {
-                    ui.label(RichText::new("刪除對話？").font(font_title()).color(c.text));
+                    ui.label(
+                        RichText::new(s.delete_dialog_title)
+                            .font(font_title())
+                            .color(c.text),
+                    );
                     ui.add_space(8.0);
                     ui.label(
-                        RichText::new(format!("「{title}」會從紀錄中移除，無法復原。"))
+                        RichText::new(s.delete_dialog_body(&title))
                             .font(font_small())
                             .color(c.dim),
                     );
                     ui.add_space(16.0);
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if term_text_action(ui, "刪除", c.danger, true, c).clicked() {
+                        if term_text_action(ui, s.delete, c.danger, true, c).clicked() {
                             self.pending_delete_id = None;
                             self.delete_conversation(&del_id);
                         }
-                        if term_text_action(ui, "取消", c.dim, true, c).clicked() {
+                        if term_text_action(ui, s.cancel, c.dim, true, c).clicked() {
                             self.pending_delete_id = None;
                         }
                     });
@@ -2527,7 +2609,7 @@ impl PocketLlmApp {
         match self.modal {
             ModalState::None => {}
             ModalState::ConfirmClear => {
-                egui::Window::new("清空對話")
+                egui::Window::new("confirm_clear_modal")
                     .title_bar(false)
                     .collapsible(false)
                     .resizable(false)
@@ -2542,23 +2624,23 @@ impl PocketLlmApp {
                     )
                     .show(ctx, |ui| {
                         ui.label(
-                            RichText::new("清空目前對話？")
+                            RichText::new(s.clear_dialog_title)
                                 .font(font_title())
                                 .color(c.text),
                         );
                         ui.add_space(8.0);
                         ui.label(
-                            RichText::new("這個對話裡的所有訊息都會被移除，無法復原。")
+                            RichText::new(s.clear_dialog_body)
                                 .font(font_small())
                                 .color(c.dim),
                         );
                         ui.add_space(16.0);
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if term_text_action(ui, "清空", c.danger, true, c).clicked() {
+                            if term_text_action(ui, s.clear, c.danger, true, c).clicked() {
                                 self.modal = ModalState::None;
                                 self.clear_active_conversation();
                             }
-                            if term_text_action(ui, "取消", c.dim, true, c).clicked() {
+                            if term_text_action(ui, s.cancel, c.dim, true, c).clicked() {
                                 self.modal = ModalState::None;
                             }
                         });
@@ -2602,7 +2684,7 @@ impl PocketLlmApp {
                                     RichText::new(format!(
                                         "{} ({})",
                                         provider.name,
-                                        provider.protocol.label()
+                                        s.protocol_label(provider.protocol)
                                     ))
                                     .font(font_tiny())
                                     .color(c.dim),
@@ -2631,14 +2713,14 @@ impl PocketLlmApp {
                             ui.painter().text(
                                 Pos2::new(rect.left() + 34.0, rect.top() + 16.0),
                                 egui::Align2::LEFT_CENTER,
-                                effort.label(),
+                                s.thinking_label(effort),
                                 font_body(),
                                 if sel { c.accent } else { c.text },
                             );
                             ui.painter().text(
                                 Pos2::new(rect.left() + 34.0, rect.top() + 34.0),
                                 egui::Align2::LEFT_CENTER,
-                                effort.protocol_hint(provider.protocol),
+                                s.protocol_hint(effort, provider.protocol),
                                 font_tiny(),
                                 c.dim,
                             );
@@ -2646,7 +2728,7 @@ impl PocketLlmApp {
                                 self.settings.thinking_effort = effort;
                                 self.store.save_settings(&self.settings);
                                 self.modal = ModalState::None;
-                                self.set_notice(format!("思考深度：{}", effort.label()));
+                                self.set_notice(s.thinking_notice(effort));
                             }
                         }
 
@@ -2654,7 +2736,7 @@ impl PocketLlmApp {
                             .inner_margin(Margin::symmetric(16.0, 10.0))
                             .show(ui, |ui| {
                                 ui.label(
-                                    RichText::new("# 不支援思考參數的模型將自動降級並正常送出對話")
+                                    RichText::new(s.thinking_fallback_note)
                                         .font(font_tiny())
                                         .color(c.faint),
                                 );
@@ -2668,8 +2750,10 @@ impl PocketLlmApp {
                     self.modal = ModalState::None;
                     return;
                 };
-                let title = conv.map(|x| x.title).unwrap_or_default();
-                render_stats_modal(ctx, &title, &stats, c, &mut self.modal);
+                let title = conv
+                    .map(|x| s.display_title(&x.title, x.messages.is_empty()).to_string())
+                    .unwrap_or_else(|| s.new_chat.to_string());
+                render_stats_modal(ctx, &title, &stats, c, s, &mut self.modal);
             }
 
             ModalState::ModelPicker => {
@@ -2718,7 +2802,7 @@ impl PocketLlmApp {
                             .show(ui, |ui| {
                                 ui.horizontal(|ui| {
                                     ui.label(
-                                        RichText::new("切換供應商與模型")
+                                        RichText::new(s.switch_provider_and_model)
                                             .font(font_title())
                                             .color(c.text),
                                     );
@@ -2728,11 +2812,12 @@ impl PocketLlmApp {
                                         }
                                         let lbl = if self.is_fetching_models {
                                             format!(
-                                                "{} 載入中",
-                                                ascii_spinner_char(ui.input(|i| i.time))
+                                                "{} {}",
+                                                ascii_spinner_char(ui.input(|i| i.time)),
+                                                s.loading
                                             )
                                         } else {
-                                            "載入模型".to_string()
+                                            s.load_models.to_string()
                                         };
                                         if term_text_action(
                                             ui,
@@ -2768,16 +2853,19 @@ impl PocketLlmApp {
                                     ui.add_space(6.0);
                                     ui.horizontal(|ui| {
                                         ui.label(
-                                            RichText::new(format!(
-                                                "! {} 尚未填寫 API Key 或端點",
-                                                browsing.name
-                                            ))
-                                            .font(font_tiny())
-                                            .color(c.danger),
+                                            RichText::new(s.picker_missing_config(&browsing.name))
+                                                .font(font_tiny())
+                                                .color(c.danger),
                                         );
                                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                            if term_text_action(ui, "前往設定", c.accent, true, c)
-                                                .clicked()
+                                            if term_text_action(
+                                                ui,
+                                                s.open_settings,
+                                                c.accent,
+                                                true,
+                                                c,
+                                            )
+                                            .clicked()
                                             {
                                                 go_settings = true;
                                             }
@@ -2802,7 +2890,7 @@ impl PocketLlmApp {
                                                     .font(font_body())
                                                     .text_color(c.text)
                                                     .hint_text(
-                                                        RichText::new("篩選，或輸入模型 ID 按 Enter")
+                                                        RichText::new(s.picker_search_hint)
                                                             .color(c.dim),
                                                     )
                                                     .frame(false),
@@ -2860,7 +2948,7 @@ impl PocketLlmApp {
                                 if show_custom {
                                     if picker_row(
                                         ui,
-                                        &format!("使用 {} / {query}", browsing.name),
+                                        &s.use_custom_model(&browsing.name, &query),
                                         false,
                                         true,
                                         c,
@@ -2902,15 +2990,10 @@ impl PocketLlmApp {
                                         .inner_margin(Margin::symmetric(16.0, 12.0))
                                         .show(ui, |ui| {
                                             ui.label(
-                                                RichText::new(format!(
-                                                    "{}（{}）目前預設 {}。按右上「載入模型」可拉取清單，或直接輸入模型 ID。",
-                                                    browsing.name,
-                                                    browsing.protocol.label(),
-                                                    if browsing.model.is_empty() {
-                                                        "未設定"
-                                                    } else {
-                                                        &browsing.model
-                                                    }
+                                                RichText::new(s.picker_empty_hint(
+                                                    &browsing.name,
+                                                    browsing.protocol,
+                                                    &browsing.model,
                                                 ))
                                                 .font(font_small())
                                                 .color(c.dim),
@@ -2938,7 +3021,7 @@ impl PocketLlmApp {
                     self.settings.active_provider_id = pid;
                     self.store.save_settings(&self.settings);
                     let p = self.settings.active_provider();
-                    self.set_notice(format!("已切換：{} / {}", p.name, p.model));
+                    self.set_notice(s.switched_notice(&p.name, &p.model));
                     self.modal = ModalState::None;
                 }
             }
@@ -2962,17 +3045,24 @@ impl eframe::App for PocketLlmApp {
         }
         let c = colors_for(effective_theme);
 
+        let effective_lang = if self.show_settings {
+            self.draft_settings.language
+        } else {
+            self.settings.language
+        };
+        let s = strings_for(effective_lang);
+
         if self.show_sidebar {
-            self.render_sidebar(ctx, c);
+            self.render_sidebar(ctx, c, s);
         }
 
         if self.show_settings {
-            self.render_settings_pane(ctx, c);
+            self.render_settings_pane(ctx, c, s);
         } else {
-            self.render_chat_main(ctx, c);
+            self.render_chat_main(ctx, c, s);
         }
 
-        self.render_modals(ctx, c);
+        self.render_modals(ctx, c, s);
     }
 }
 
@@ -3067,7 +3157,13 @@ fn find_message_mut<'a>(
         .find(|m| m.id == msg_id)
 }
 
-fn render_markdown(ui: &mut Ui, content: &str, c: TermColors, copy_out: &mut Option<String>) {
+fn render_markdown(
+    ui: &mut Ui,
+    content: &str,
+    c: TermColors,
+    s: &'static Strings,
+    copy_out: &mut Option<String>,
+) {
     let blocks = parse_markdown(content);
     for (idx, block) in blocks.iter().enumerate() {
         if idx > 0 {
@@ -3150,7 +3246,7 @@ fn render_markdown(ui: &mut Ui, content: &str, c: TermColors, copy_out: &mut Opt
                                         draw_blinking_cursor(ui, c);
                                     }
                                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                        if term_text_action(ui, "複製", c.dim, true, c).clicked() {
+                                        if term_text_action(ui, s.copy, c.dim, true, c).clicked() {
                                             *copy_out = Some(code.clone());
                                         }
                                     });
@@ -3292,6 +3388,7 @@ fn render_stats_modal(
     title: &str,
     stats: &ConversationStats,
     c: TermColors,
+    s: &'static Strings,
     modal: &mut ModalState,
 ) {
     let est = if stats.has_estimated { "~" } else { "" };
@@ -3330,7 +3427,7 @@ fn render_stats_modal(
             Frame::none()
                 .inner_margin(Margin::symmetric(16.0, 12.0))
                 .show(ui, |ui| {
-                    config_kv_line(ui, "turns", &format!("{} 次回覆", stats.response_count), false, c);
+                    config_kv_line(ui, "turns", &s.turns_count(stats.response_count), false, c);
                     config_kv_line(ui, "prompt", &format!("{est}{} tok", stats.total_prompt_tokens), false, c);
                     config_kv_line(ui, "output", &format!("{est}{} tok", stats.total_completion_tokens), false, c);
                     config_kv_line(ui, "total", &format!("{est}{} tok", stats.total_tokens), false, c);
@@ -3353,7 +3450,7 @@ fn render_stats_modal(
                     if stats.has_estimated {
                         ui.add_space(6.0);
                         ui.label(
-                            RichText::new("# 標有 ~ 的數值為伺服器未回傳 usage 時的本機估算值")
+                            RichText::new(s.stats_estimated_footnote)
                                 .font(font_tiny())
                                 .color(c.faint),
                         );
@@ -3457,17 +3554,24 @@ fn term_input_box(
     changed
 }
 
-fn toggle_row(ui: &mut Ui, key: &str, desc: &str, val: &mut bool, c: TermColors) {
+fn toggle_row(
+    ui: &mut Ui,
+    key: &str,
+    desc: &str,
+    val: &mut bool,
+    c: TermColors,
+    s: &'static Strings,
+) {
     ui.horizontal(|ui| {
         ui.vertical(|ui| {
             ui.label(RichText::new(key).font(font_tiny()).color(c.dim));
             ui.label(RichText::new(desc).font(font_small()).color(c.text));
         });
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if term_token(ui, "關閉", !*val, c).clicked() {
+            if term_token(ui, s.off, !*val, c).clicked() {
                 *val = false;
             }
-            if term_token(ui, "開啟", *val, c).clicked() {
+            if term_token(ui, s.on, *val, c).clicked() {
                 *val = true;
             }
         });

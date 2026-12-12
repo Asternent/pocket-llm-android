@@ -36,14 +36,6 @@ impl ApiProtocol {
         ApiProtocol::Anthropic,
         ApiProtocol::Gemini,
     ];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            ApiProtocol::OpenAiCompat => "OpenAI 相容",
-            ApiProtocol::Anthropic => "Anthropic",
-            ApiProtocol::Gemini => "Gemini 原生",
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,26 +62,6 @@ impl ThinkingEffort {
         ThinkingEffort::Medium,
         ThinkingEffort::High,
     ];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            ThinkingEffort::Auto => "自動",
-            ThinkingEffort::Off => "關閉",
-            ThinkingEffort::Low => "低",
-            ThinkingEffort::Medium => "中",
-            ThinkingEffort::High => "高",
-        }
-    }
-
-    pub fn short_label(self) -> &'static str {
-        match self {
-            ThinkingEffort::Auto => "自動",
-            ThinkingEffort::Off => "關",
-            ThinkingEffort::Low => "低",
-            ThinkingEffort::Medium => "中",
-            ThinkingEffort::High => "高",
-        }
-    }
 
     pub fn is_active(self) -> bool {
         matches!(self, ThinkingEffort::Low | ThinkingEffort::Medium | ThinkingEffort::High)
@@ -122,31 +94,6 @@ impl ThinkingEffort {
             ThinkingEffort::Low => Some(1024),
             ThinkingEffort::Medium => Some(8192),
             ThinkingEffort::High => Some(24576),
-        }
-    }
-
-    pub fn protocol_hint(self, protocol: ApiProtocol) -> String {
-        match self {
-            ThinkingEffort::Auto => "依模型預設行為決定（不額外傳送思考參數）".to_string(),
-            ThinkingEffort::Off => match protocol {
-                ApiProtocol::OpenAiCompat => "reasoning_effort = none".to_string(),
-                ApiProtocol::Anthropic => "thinking.type = disabled".to_string(),
-                ApiProtocol::Gemini => "thinkingBudget = 0".to_string(),
-            },
-            ThinkingEffort::Low | ThinkingEffort::Medium | ThinkingEffort::High => match protocol {
-                ApiProtocol::OpenAiCompat => {
-                    format!("reasoning_effort = {}", self.openai_value().unwrap_or_default())
-                }
-                ApiProtocol::Anthropic => {
-                    format!("thinking.budget_tokens = {}", self.anthropic_budget().unwrap_or_default())
-                }
-                ApiProtocol::Gemini => {
-                    format!(
-                        "thinkingBudget = {} + includeThoughts",
-                        self.gemini_budget().unwrap_or_default()
-                    )
-                }
-            },
         }
     }
 }
@@ -233,16 +180,40 @@ pub struct Conversation {
 }
 
 impl Conversation {
-    pub fn new() -> Self {
+    pub fn new(title: impl Into<String>) -> Self {
         let now = chrono::Utc::now().timestamp_millis();
         Self {
             id: Uuid::new_v4().to_string(),
-            title: "新對話".to_string(),
+            title: title.into(),
             messages: Vec::new(),
             created_at_ms: now,
             updated_at_ms: now,
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum AppLanguage {
+    System,
+    En,
+    ZhHant,
+    ZhHans,
+}
+
+impl Default for AppLanguage {
+    fn default() -> Self {
+        AppLanguage::System
+    }
+}
+
+impl AppLanguage {
+    pub const ALL: [AppLanguage; 4] = [
+        AppLanguage::System,
+        AppLanguage::En,
+        AppLanguage::ZhHant,
+        AppLanguage::ZhHans,
+    ];
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -260,13 +231,6 @@ impl Default for ThemeMode {
 
 impl ThemeMode {
     pub const ALL: [ThemeMode; 2] = [ThemeMode::Dark, ThemeMode::Light];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            ThemeMode::Dark => "深色",
-            ThemeMode::Light => "淺色",
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -285,6 +249,8 @@ pub struct LlmSettings {
     pub thinking_effort: ThinkingEffort,
     #[serde(default)]
     pub theme_mode: ThemeMode,
+    #[serde(default)]
+    pub language: AppLanguage,
 }
 
 fn default_temp() -> f32 {
@@ -306,6 +272,7 @@ impl Default for LlmSettings {
             show_metrics: true,
             thinking_effort: ThinkingEffort::Auto,
             theme_mode: ThemeMode::Dark,
+            language: AppLanguage::System,
         }
     }
 }
@@ -557,18 +524,6 @@ pub fn format_compact_count(count: u32) -> String {
         format!("{:.2}k", count as f64 / 1_000.0)
     } else {
         count.to_string()
-    }
-}
-
-pub fn format_finish_reason(reason: Option<&str>) -> String {
-    match reason.map(|s| s.to_lowercase()).as_deref() {
-        None | Some("") => "—".to_string(),
-        Some("stop") => "stop".to_string(),
-        Some("length") => "length (達上限)".to_string(),
-        Some("cancelled") | Some("canceled") => "已中斷".to_string(),
-        Some("content_filter") => "content_filter".to_string(),
-        Some("tool_calls") => "tool_calls".to_string(),
-        Some(other) => other.to_string(),
     }
 }
 

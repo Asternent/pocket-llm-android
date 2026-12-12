@@ -4,6 +4,8 @@ import com.pocketllm.chat.data.model.ChatMessage
 import com.pocketllm.chat.data.model.LlmSettings
 import com.pocketllm.chat.data.model.MessageRole
 import com.pocketllm.chat.data.model.ThinkingEffort
+import com.pocketllm.chat.i18n.AppStrings
+import com.pocketllm.chat.i18n.Strings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -36,17 +38,18 @@ class AnthropicClient(
 ) : LlmClient {
 
     override fun streamChat(settings: LlmSettings, history: List<ChatMessage>): Flow<StreamDelta> = flow {
+        val s = Strings.resolve(settings.language)
         val provider = settings.activeProvider
         val base = ApiEndpointResolver.normalizeBaseUrl(provider.baseUrl)
-        if (base.isEmpty()) throw LlmApiException("請先在設定中填寫 Anthropic Base URL。")
-        if (provider.model.isBlank()) throw LlmApiException("請先在設定中指定 Claude 模型名稱。")
+        if (base.isEmpty()) throw LlmApiException(s.errMissingBaseUrl)
+        if (provider.model.isBlank()) throw LlmApiException(s.errMissingModel)
         if (provider.apiKey.isBlank() && !ApiEndpointResolver.isLocalEndpoint(base)) {
-            throw LlmApiException("尚未設定 Anthropic API Key。")
+            throw LlmApiException(s.errMissingApiKey)
         }
 
         val endpoint = ApiEndpointResolver.anthropicMessagesUrl(base)
         val messages = buildMessages(history)
-        if (messages.isEmpty()) throw LlmApiException("沒有可送出的對話訊息。")
+        if (messages.isEmpty()) throw LlmApiException(s.errNoMessages)
 
         var includeThinking = settings.thinkingEffort != ThinkingEffort.AUTO
         var activeCall = newMessageCall(
@@ -60,7 +63,7 @@ class AnthropicClient(
         }
 
         try {
-            var response = executeCall(activeCall)
+            var response = executeCall(activeCall, s)
 
             if (!response.isSuccessful && response.code == 400 && includeThinking) {
                 val errBody = runCatching { response.body?.string().orEmpty() }.getOrDefault("")
@@ -73,23 +76,23 @@ class AnthropicClient(
                         messages = messages,
                         includeThinking = false
                     )
-                    response = executeCall(activeCall)
+                    response = executeCall(activeCall, s)
                 } else {
-                    throw mapHttpError(400, errBody)
+                    throw mapHttpError(400, errBody, s)
                 }
             }
 
             response.use { resp ->
                 if (!resp.isSuccessful) {
                     val errBody = runCatching { resp.body?.string().orEmpty() }.getOrDefault("")
-                    throw mapHttpError(resp.code, errBody)
+                    throw mapHttpError(resp.code, errBody, s)
                 }
 
-                val body = resp.body ?: throw LlmApiException("伺服器回傳空內容。")
+                val body = resp.body ?: throw LlmApiException(s.errEmptyBody)
                 val contentType = resp.header("Content-Type").orEmpty().lowercase()
 
                 if (!settings.streamResponses || contentType.contains("application/json")) {
-                    emitNonStreaming(body.string()) { emit(it) }
+                    emitNonStreaming(body.string(), s) { emit(it) }
                     emit(StreamDelta.Done)
                 } else {
                     var inputTokens: Int? = null
@@ -103,7 +106,7 @@ class AnthropicClient(
                             source.readUtf8Line()
                         } catch (e: IOException) {
                             if (activeCall.isCanceled()) throw CancellationException("Stream canceled", e)
-                            throw mapNetworkException(e)
+                            throw mapNetworkException(e, s)
                         } ?: break
 
                         val trimmed = line.trim()
@@ -144,7 +147,7 @@ class AnthropicClient(
                                 }
                             }
                             "error" -> {
-                                val msg = event.error?.message ?: "Anthropic 串流回應發生錯誤"
+                                val msg = event.error?.message ?: s.errRequestFailed
                                 throw LlmApiException(msg)
                             }
                         }
@@ -222,12 +225,12 @@ class AnthropicClient(
         return httpClient.newCall(requestBuilder.build())
     }
 
-    private fun executeCall(call: okhttp3.Call): okhttp3.Response {
+    private fun executeCall(call: okhttp3.Call, s: AppStrings): okhttp3.Response {
         return try {
             call.execute()
         } catch (e: IOException) {
             if (call.isCanceled()) throw CancellationException("Request canceled", e)
-            throw mapNetworkException(e)
+            throw mapNetworkException(e, s)
         }
     }
 
@@ -239,6 +242,7 @@ class AnthropicClient(
     }
 
     override suspend fun fetchModels(settings: LlmSettings): Result<List<String>> = withContext(Dispatchers.IO) {
+        val s = Strings.resolve(settings.language)
         runCatching {
             val provider = settings.activeProvider
             val endpoint = ApiEndpointResolver.anthropicModelsUrl(provider.baseUrl)
@@ -255,16 +259,16 @@ class AnthropicClient(
             val response = try {
                 httpClient.newCall(requestBuilder.build()).execute()
             } catch (e: IOException) {
-                throw mapNetworkException(e)
+                throw mapNetworkException(e, s)
             }
 
             response.use { resp ->
                 val raw = runCatching { resp.body?.string().orEmpty() }.getOrDefault("")
-                if (!resp.isSuccessful) throw mapHttpError(resp.code, raw)
+                if (!resp.isSuccessful) throw mapHttpError(resp.code, raw, s)
                 val parsed = runCatching {
                     json.decodeFromString<ModelsListResponse>(raw)
                 }.getOrElse {
-                    throw LlmApiException("無法解析 Anthropic 模型列表。")
+                    throw LlmApiException(s.errParseModelsFailed)
                 }
                 parsed.data.map { it.id.trim() }.filter { it.isNotEmpty() }.distinct().sorted()
             }
@@ -272,27 +276,24 @@ class AnthropicClient(
     }
 
     override suspend fun testConnection(settings: LlmSettings): Result<ConnectionCheckResult> {
+        val s = Strings.resolve(settings.language)
         val provider = settings.activeProvider
         val base = ApiEndpointResolver.normalizeBaseUrl(provider.baseUrl)
-        if (base.isEmpty()) return Result.failure(LlmApiException("請先填寫 API Base URL。"))
+        if (base.isEmpty()) return Result.failure(LlmApiException(s.errMissingBaseUrl))
         if (provider.apiKey.isBlank() && !ApiEndpointResolver.isLocalEndpoint(base)) {
-            return Result.failure(LlmApiException("此遠端端點需要填寫 Anthropic API Key。"))
+            return Result.failure(LlmApiException(s.errLocalOrRemoteKeyNeeded))
         }
         return fetchModels(settings).map { models ->
-            val summary = if (models.isEmpty()) {
-                "連線成功（伺服器未回傳模型列表）"
-            } else {
-                "連線成功，共偵測到 ${models.size} 個可用模型"
-            }
+            val summary = if (models.isEmpty()) s.connSuccessNoModels else s.detectedModels(models.size)
             ConnectionCheckResult(summary = summary, models = models)
         }
     }
 
-    private suspend fun emitNonStreaming(raw: String, emit: suspend (StreamDelta) -> Unit) {
+    private suspend fun emitNonStreaming(raw: String, s: AppStrings, emit: suspend (StreamDelta) -> Unit) {
         val parsed = runCatching {
             json.decodeFromString<AnthropicMessageResponse>(raw)
         }.getOrElse { e ->
-            throw LlmApiException("Anthropic 回應解析失敗：${e.message}", cause = e)
+            throw LlmApiException("${s.errRequestFailed}: ${e.message.orEmpty()}", cause = e)
         }
 
         emit(StreamDelta.Meta(model = parsed.model, finishReason = normalizeStopReason(parsed.stopReason)))
@@ -337,27 +338,19 @@ class AnthropicClient(
         else -> reason
     }
 
-    private fun mapHttpError(code: Int, rawBody: String): LlmApiException {
+    private fun mapHttpError(code: Int, rawBody: String, s: AppStrings): LlmApiException {
         val detail = runCatching {
             json.decodeFromString<ApiErrorEnvelope>(rawBody).error?.message
         }.getOrNull()?.takeIf { it.isNotBlank() }
 
-        val base = when (code) {
-            401 -> "Anthropic API Key 無效（HTTP 401）"
-            403 -> "沒有存取權限（HTTP 403）"
-            404 -> "找不到端點或模型（HTTP 404）"
-            429 -> "速率限制或額度不足（HTTP 429）"
-            in 500..599 -> "Anthropic 伺服器暫時異常（HTTP $code）"
-            else -> "Anthropic 請求失敗（HTTP $code）"
-        }
-        return LlmApiException(if (detail != null) "$base\n$detail" else base, httpCode = code)
+        return LlmApiException(s.httpError(code, detail), httpCode = code)
     }
 
-    private fun mapNetworkException(e: IOException): LlmApiException = when (e) {
-        is UnknownHostException -> LlmApiException("無法解析伺服器位址，請檢查網路與 Base URL。", cause = e)
-        is ConnectException -> LlmApiException("無法連線至伺服器。", cause = e)
-        is SocketTimeoutException -> LlmApiException("連線逾時，模型回應過久或網路不穩。", cause = e)
-        else -> LlmApiException("網路錯誤：${e.localizedMessage ?: e.javaClass.simpleName}", cause = e)
+    private fun mapNetworkException(e: IOException, s: AppStrings): LlmApiException = when (e) {
+        is UnknownHostException -> LlmApiException(s.errUnknownHost, cause = e)
+        is ConnectException -> LlmApiException(s.errConnectFailed, cause = e)
+        is SocketTimeoutException -> LlmApiException(s.errTimeout, cause = e)
+        else -> LlmApiException("${s.errConnectFailed} (${e.localizedMessage ?: e.javaClass.simpleName})", cause = e)
     }
 
     companion object {

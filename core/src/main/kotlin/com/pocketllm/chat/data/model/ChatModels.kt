@@ -109,6 +109,14 @@ enum class ThemeMode(val label: String) {
 }
 
 @Serializable
+enum class AppLanguage {
+    SYSTEM,
+    EN,
+    ZH_HANT,
+    ZH_HANS
+}
+
+@Serializable
 data class LlmSettings(
     val providers: List<ProviderConfig> = ProviderPreset.defaultConfigs(),
     val activeProviderId: String = ProviderPreset.OPENAI.id,
@@ -118,6 +126,7 @@ data class LlmSettings(
     val showMetrics: Boolean = true,
     val thinkingEffort: ThinkingEffort = ThinkingEffort.AUTO,
     val themeMode: ThemeMode = ThemeMode.DARK,
+    val language: AppLanguage = AppLanguage.SYSTEM,
     // Legacy top-level fields kept only for seamless migration of v1 saved settings
     val baseUrl: String = "",
     val apiKey: String = "",
@@ -222,7 +231,8 @@ data class LlmSettings(
             streamResponses: Boolean = true,
             showMetrics: Boolean = true,
             thinkingEffort: ThinkingEffort = ThinkingEffort.AUTO,
-            themeMode: ThemeMode = ThemeMode.DARK
+            themeMode: ThemeMode = ThemeMode.DARK,
+            language: AppLanguage = AppLanguage.SYSTEM
         ): LlmSettings {
             val provider = ProviderConfig(
                 id = "single",
@@ -240,7 +250,8 @@ data class LlmSettings(
                 streamResponses = streamResponses,
                 showMetrics = showMetrics,
                 thinkingEffort = thinkingEffort,
-                themeMode = themeMode
+                themeMode = themeMode,
+                language = language
             )
         }
     }

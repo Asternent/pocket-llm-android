@@ -16,6 +16,7 @@ A minimal, engineer-terminal-styled native LLM chat client for **Android** (Kotl
   - Live `tok/s` and elapsed timer while streaming, plus exact API `usage` (via `stream_options.include_usage` with fallback) or honest `~`-prefixed local token estimation.
   - Per-message collapsible profiler line (`tok/s`, `↑ prompt`, `↓ output`, TTFT, total latency, prompt cache hits, reasoning tokens, finish reason) and cumulative session stats (`~/stats`).
 - **Terminal Markdown & Reasoning Blocks**: Collapsible reasoning sections (`reasoning_content` / `thinking_delta` / Gemini `thought`), `#`-prefixed headings, dashed rules, and boxed code blocks with one-click copy and unclosed streaming fence handling.
+- **Multi-Language Support (Live Switching)**: Built-in **English**, **繁體中文**, and **简体中文** UI & error messages with automatic OS locale detection (`Follow System` by default) and instant live preview/switching in `~/config` on both Android and Windows (no restart required).
 
 ## Windows Keyboard Shortcuts
 
@@ -38,7 +39,7 @@ A minimal, engineer-terminal-styled native LLM chat client for **Android** (Kotl
 ├── windows/                   # Native Windows desktop app (Rust + egui/eframe + reqwest/rustls)
 │   ├── Cargo.toml
 │   ├── assets/                # Embedded JetBrains Mono font
-│   └── src/                   # main, app, theme, client, endpoints, models, markdown, storage
+│   └── src/                   # main, app, theme, client, endpoints, i18n, models, markdown, storage
 └── .github/workflows/
     └── release.yml            # CI: tests + builds both Android APK and standalone Windows .exe on v* tags
 ```
@@ -93,6 +94,7 @@ Prebuilt **Android APKs** and standalone **Windows x64 executables** are publish
   - 串流中於游標旁與底部狀態列即時顯示 `tok/s` 與耗時；優先解析 API 真實 `usage`（OpenAI 自動帶入 `stream_options.include_usage` 並具降級重試），未回傳時誠實標註 `~` 本機估算值。
   - 每則回覆底部提供精簡效能行，點擊展開完整明細（模型、速度、首字延遲 TTFT、總耗時、輸入／輸出／快取／思考 Token、結束原因），點擊狀態列 `Σ` 開啟工作階段統計面板（`~/stats`）。
 - **推理折疊與終端 Markdown**：支援思考過程折疊卡片（`reasoning_content` / `thinking_delta` / Gemini `thought`）、保留 `#` 標題、虛線分隔線與外框程式碼區塊（單鍵複製與未閉合圍欄游標）。
+- **多語言即時切換**：雙端內建 **跟隨系統（System）**、**English**、**繁體中文**、**简体中文**，自動偵測作業系統語言，並可在 `~/config` 設定頁即時預覽與切換（涵蓋介面、引導提示與 API 錯誤訊息，無需重啟）。
 
 ### Windows 快捷鍵
 
