@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.pocketllm.chat.data.remote.OpenAiCompatClientTest" tests="6" skipped="0" failures="0" errors="0" timestamp="2026-12-12T13:11:18" hostname="DESKTOP-RMQ0QI7" time="0.287">
+  <properties/>
+  <testcase name="handlesNonStreamingJsonAndOmitsBlankAuthForLocalhost" classname="com.pocketllm.chat.data.remote.OpenAiCompatClientTest" time="0.068"/>
+  <testcase name="testConnectionReturnsSortedModels" classname="com.pocketllm.chat.data.remote.OpenAiCompatClientTest" time="0.062"/>
+  <testcase name="mapsHttp401ErrorDetail" classname="com.pocketllm.chat.data.remote.OpenAiCompatClientTest" time="0.046"/>
+  <testcase name="streamsSseReasoningContentAndUsageDeltas" classname="com.pocketllm.chat.data.remote.OpenAiCompatClientTest" time="0.053"/>
+  <testcase name="sendsReasoningEffortAndFallsBackOnHttp400" classname="com.pocketllm.chat.data.remote.OpenAiCompatClientTest" time="0.028"/>
+  <testcase name="retriesWithoutStreamOptionsWhenProxyRejectsIt" classname="com.pocketllm.chat.data.remote.OpenAiCompatClientTest" time="0.026"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

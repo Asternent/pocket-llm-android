@@ -215,11 +215,12 @@ private fun AssistantBlock(
             }
         }
 
-        if (!isStreaming && showMetrics && message.metrics != null && !message.isError) {
+        val metrics = message.metrics
+        if (!isStreaming && showMetrics && metrics != null && !message.isError) {
             Spacer(Modifier.height(8.dp))
             MessageMetricsLine(
                 messageId = message.id,
-                metrics = message.metrics
+                metrics = metrics
             )
         }
 

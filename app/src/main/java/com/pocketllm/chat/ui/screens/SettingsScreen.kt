@@ -60,7 +60,7 @@ import com.pocketllm.chat.data.model.ProviderPreset
 import com.pocketllm.chat.data.model.ThemeMode
 import com.pocketllm.chat.data.model.ThinkingEffort
 import com.pocketllm.chat.data.remote.ApiEndpointResolver
-import com.pocketllm.chat.ui.ConnectionTestStatus
+import com.pocketllm.chat.domain.ConnectionTestStatus
 import com.pocketllm.chat.ui.components.AppIcons
 import com.pocketllm.chat.ui.components.TermButton
 import com.pocketllm.chat.ui.components.TermSpinner

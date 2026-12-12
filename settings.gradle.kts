@@ -21,4 +21,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "PocketLLM"
-include(":app")
+include(":core", ":app")

@@ -11,8 +11,8 @@ import com.pocketllm.chat.data.model.MessageRole
 import com.pocketllm.chat.data.model.ProviderConfig
 import com.pocketllm.chat.data.model.ThemeMode
 import com.pocketllm.chat.data.model.ThinkingEffort
+import com.pocketllm.chat.domain.ConnectionTestStatus
 import com.pocketllm.chat.ui.ChatUiState
-import com.pocketllm.chat.ui.ConnectionTestStatus
 import com.pocketllm.chat.ui.screens.ChatScreen
 import com.pocketllm.chat.ui.screens.SettingsScreen
 import com.pocketllm.chat.ui.theme.PocketLlmTheme

@@ -16,8 +16,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.pocketllm.chat.data.local.FileConversationStore
 import com.pocketllm.chat.data.local.SharedPreferencesSettingsStore
+import com.pocketllm.chat.data.local.androidConversationStore
 import com.pocketllm.chat.data.model.ThemeMode
 import com.pocketllm.chat.data.remote.MultiProviderLlmClient
 import com.pocketllm.chat.ui.ChatViewModel
@@ -34,7 +34,7 @@ class MainActivity : ComponentActivity() {
 
     private val llmClient by lazy { MultiProviderLlmClient() }
     private val settingsStore by lazy { SharedPreferencesSettingsStore(applicationContext) }
-    private val conversationStore by lazy { FileConversationStore(applicationContext) }
+    private val conversationStore by lazy { androidConversationStore(applicationContext) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
